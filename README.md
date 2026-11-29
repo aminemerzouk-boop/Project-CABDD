@@ -93,17 +93,23 @@ relancer uniquement les tests apres une execution reussie des scripts 01 a 09 :
 psql -h 127.0.0.1 -p 5432 -U postgres -d centre -v ON_ERROR_STOP=1 -P pager=off -f sql/10_tests_et_plans.sql
 ```
 
-Le script 10 annule ses ecritures de test, mais les sequences du centre
+Le script 10 annule ses ecritures de test, mais les sequences des zones
 avancent quand meme : PostgreSQL ne les annule pas avec `ROLLBACK`. Executer
 sur une base de test, sans ecritures simultanees. La simulation de panne utilise
 un serveur FDW distinct sur le port 1 de localhost, suppose ferme.
 
-Sur l'etat actuel de `main`, le dernier test signale que les prochaines valeurs
-1 et 2 des sequences locales sont deja utilisees : la coordination des IDs du
-centre et des zones reste a corriger. Le script echoue volontairement dans ce
-cas ; un passage sans erreur ne prouve pas a lui seul l'unicite des IDs futurs.
-Les plans affichent aussi la vue globale et un acces explicite a zone1 :
-l'elimination automatique d'une zone dans la vue globale reste a verifier.
+Pour une installation neuve, chaque zone attribue les IDs avec sa propre
+sequence partagee par les insertions locales et celles venant du centre.
+Le trigger local remplace aussi les IDs fournis explicitement par un client.
+Les IDs impairs appartiennent a zone1, les pairs a zone2. Les tests alternent
+insertions directes et routages et verifient le resultat de `RETURNING`.
+
+**Ancienne installation :** ne pas rejouer `07` ou `09` sur des zones deja
+remplies : les anciennes sequences ne sont pas automatiquement migrees. Le
+script `07` refuse maintenant ce cas. Sauvegarder avant de reconstruire les
+bases de test ; `run_all.ps1` efface leur contenu. Les plans montrent aussi
+que la vue globale peut encore consulter les deux zones ; une consultation
+explicitement limitee a `z1_mes` interroge seulement zone1.
 
 ---
 
