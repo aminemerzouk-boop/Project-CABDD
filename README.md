@@ -77,7 +77,7 @@ Sur une instance PostgreSQL vierge (depuis la racine du dépôt, après dépôt 
 | **07** | `sql/07_zones_partitions.sql` | Samou & Amine | ✅ Prêt | Schémas `zone1` & `zone2`, partitions mensuelles et séquences pair/impair |
 | **08** | `sql/08_propagation_referentiel.sql` | Merzouk Amine | ✅ Prêt | Serveurs FDW et propagation automatique du référentiel `centre` $\rightarrow$ zones |
 | **09** | `sql/09_centre_transparent.sql` | Megharba Samou | ✅ Prêt | Vues globales sur `centre`, routage `INSTEAD OF INSERT`, bilan XML réparti |
-| **10** | `sql/10_tests_et_plans.sql` | Amine & Samou | ⏳ Ensemble | Batterie de validation complète, `EXPLAIN ANALYZE` et test panne d'une zone |
+| **10** | `sql/10_tests_et_plans.sql` | Amine & Samou | Tests implementes ; anomalies a corriger | Validation, `EXPLAIN ANALYZE` et simulation de panne FDW |
 
 ### Exécution rapide sous Windows 11 (PowerShell)
 ```powershell
@@ -85,6 +85,25 @@ Sur une instance PostgreSQL vierge (depuis la racine du dépôt, après dépôt 
 .\run_all.ps1 -StopAt 6   # Tester les Étapes 1 et 2 (scripts 01 à 06)
 .\run_all.ps1             # Tout rejouer de 01 à 10
 ```
+
+**Attention :** `run_all.ps1` supprime et reconstruit les trois bases. Pour
+relancer uniquement les tests apres une execution reussie des scripts 01 a 09 :
+
+```powershell
+psql -h 127.0.0.1 -p 5432 -U postgres -d centre -v ON_ERROR_STOP=1 -P pager=off -f sql/10_tests_et_plans.sql
+```
+
+Le script 10 annule ses ecritures de test, mais les sequences du centre
+avancent quand meme : PostgreSQL ne les annule pas avec `ROLLBACK`. Executer
+sur une base de test, sans ecritures simultanees. La simulation de panne utilise
+un serveur FDW distinct sur le port 1 de localhost, suppose ferme.
+
+Sur l'etat actuel de `main`, le dernier test signale que les prochaines valeurs
+1 et 2 des sequences locales sont deja utilisees : la coordination des IDs du
+centre et des zones reste a corriger. Le script echoue volontairement dans ce
+cas ; un passage sans erreur ne prouve pas a lui seul l'unicite des IDs futurs.
+Les plans affichent aussi la vue globale et un acces explicite a zone1 :
+l'elimination automatique d'une zone dans la vue globale reste a verifier.
 
 ---
 
@@ -103,7 +122,7 @@ Sur une instance PostgreSQL vierge (depuis la racine du dépôt, après dépôt 
 - [x] **Fin Étape 1** : `01` à `04` prêts à s'exécuter sans erreur (`.\run_all.ps1 -StopAt 4`) ; les 36 capteurs remontent via `SELECT * FROM capteur` ; les valeurs impossibles et capteurs inconnus sont rejetés ; les 3 opérations fonctionnent.
 - [x] **Fin Étape 2** : `05` et `06` prêts à s'exécuter (`.\run_all.ps1 -StopAt 6`) ; `lots_A.xml` chargé en pur SQL (`33 280` valides + `694` isolées = `33 974`) ; lots bruts interrogeables en XPath ; Bilan journalier XML généré.
 - [x] **Fin Étape 3 (scripts)** : `07` (partitions Samou) ✅, `08` (propagation Amine) ✅, `09` (transparence centre Samou) ✅ — chaîne 01→09 testée de bout en bout (33 280 mesures réparties, unicité des IDs, bilan XML depuis le centre).
-- [ ] **Fin Étape 3 (finale)** : il ne reste que `10_tests_et_plans.sql` (ensemble) : batterie de tests, `EXPLAIN ANALYZE`, panne simulée d'une zone, extraits pour le rapport.
+- [ ] **Fin Etape 3 (finale)** : tests du script 10 implementes ; corriger la coordination des IDs, examiner les plans, completer les tests de panne reelle et le rapport, puis valider toute la chaine.
 
 ---
 
