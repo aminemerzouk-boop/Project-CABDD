@@ -91,6 +91,25 @@ SELECT xmlelement(
 $$;
 
 -- ----------------------------------------------------------------------------
--- Test : première semaine de février 2026
+-- Rapport complet indente dans un fichier local, avec apercu court a l'ecran.
+-- Le script 09 reecrit le meme fichier avec le rapport apres repartition.
+-- A lancer depuis la racine du projet ; le fichier existant sera remplace.
 -- ----------------------------------------------------------------------------
-SELECT generer_bilan_journalier_xml(DATE '2026-02-01', DATE '2026-02-07');
+CREATE TEMP TABLE tmp_bilan_xml AS
+SELECT xmlserialize(
+    DOCUMENT generer_bilan_journalier_xml(DATE '2026-02-01', DATE '2026-02-07')
+    AS text INDENT
+) AS contenu;
+
+\pset format unaligned
+\pset tuples_only on
+\o bilan_journalier_genere.xml
+SELECT contenu FROM tmp_bilan_xml;
+\o
+\echo 'Rapport XML complet : bilan_journalier_genere.xml (fichier remplace).'
+\echo 'Apercu des 20 premieres lignes :'
+SELECT array_to_string((string_to_array(contenu, E'\n'))[1:20], E'\n')
+FROM tmp_bilan_xml;
+\pset tuples_only off
+\pset format aligned
+DROP TABLE tmp_bilan_xml;

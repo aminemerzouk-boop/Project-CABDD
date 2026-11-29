@@ -234,8 +234,26 @@ WHERE code_capteur = 'BJ-01-T1' AND instant_mesure = '2026-05-02T06:00:00';
 -- 5c. Unicité des identifiants sur tout le réseau
 SELECT count(*) AS total, count(DISTINCT id_mesure) AS distincts FROM mesure;
 
--- 5d. Le rapport XML bilan journalier fonctionne depuis le centre (script 06)
-SELECT generer_bilan_journalier_xml(DATE '2026-02-01', DATE '2026-02-02');
+-- 5d. Rapport XML reparti : ecraser le fichier genere par 06 avec le rapport
+-- complet apres distribution, et afficher seulement un apercu dans la console.
+CREATE TEMP TABLE tmp_bilan_xml AS
+SELECT xmlserialize(
+    DOCUMENT generer_bilan_journalier_xml(DATE '2026-02-01', DATE '2026-02-07')
+    AS text INDENT
+) AS contenu;
+
+\pset format unaligned
+\pset tuples_only on
+\o bilan_journalier_genere.xml
+SELECT contenu FROM tmp_bilan_xml;
+\o
+\echo 'Rapport XML complet apres repartition : bilan_journalier_genere.xml (fichier remplace).'
+\echo 'Apercu des 20 premieres lignes :'
+SELECT array_to_string((string_to_array(contenu, E'\n'))[1:20], E'\n')
+FROM tmp_bilan_xml;
+\pset tuples_only off
+\pset format aligned
+DROP TABLE tmp_bilan_xml;
 
 -- 5e. Plan d'exécution : requête centre -> 1 zone / 1 mois
 EXPLAIN (COSTS OFF)

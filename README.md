@@ -86,6 +86,12 @@ Sur une instance PostgreSQL vierge (depuis la racine du dépôt, après dépôt 
 .\run_all.ps1             # Tout rejouer de 01 à 10
 ```
 
+Les scripts 06 et 09 affichent seulement un apercu du rapport XML. Le rapport
+complet et indente est enregistre dans `bilan_journalier_genere.xml` a la racine
+du projet (periode du 1 au 7 fevrier 2026). Chaque execution de 06 ou 09
+remplace ce fichier ; le fichier local est ignore par Git. Apres 09, il
+contient le rapport genere depuis les mesures reparties.
+
 **Attention :** `run_all.ps1` supprime et reconstruit les trois bases. Pour
 relancer uniquement les tests apres une execution reussie des scripts 01 a 09 :
 

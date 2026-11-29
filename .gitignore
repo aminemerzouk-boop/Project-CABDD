@@ -28,9 +28,10 @@ Thumbs.db
 # Exports volumineux générés lors des tests
 output/
 
-# Rapports XML générés par les scripts 04/06
+# Rapports XML generes par les scripts
 rapport_janvier.xml
 rapport_fevrier_centre.xml
+bilan_journalier_genere.xml
 
 # Extraits texte des énoncés (outils de travail locaux)
 enonce.txt
