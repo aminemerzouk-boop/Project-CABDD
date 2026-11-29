@@ -1,0 +1,2 @@
+# Les PDF sont des livrables binaires, pas des fichiers texte a fusionner.
+*.pdf binary

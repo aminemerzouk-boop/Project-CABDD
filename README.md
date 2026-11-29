@@ -74,9 +74,9 @@ Sur une instance PostgreSQL vierge (depuis la racine du dépôt, après dépôt 
 | **04** | `sql/04_referentiel_csv.sql` | Megharba Samou | ✅ Prêt | Transformation des 3 CSV plats vers le modèle RO + tests contraintes |
 | **05** | `sql/05_chargement_xml.sql` | Merzouk Amine | ✅ Prêt | Lecture SQL de `lots_A.xml`, XPath sur lots bruts, tri valides / isolées |
 | **06** | `sql/06_rapport_xml.sql` | Megharba Samou | ✅ Prêt | Requête/fonction SQL/XML du **Bilan journalier** paramétré |
-| **07** | `sql/07_zones_partitions.sql` | Samou & Amine | ✅ Prêt | Schémas `zone1` & `zone2`, partitions mensuelles et séquences pair/impair |
+| **07** | `sql/07_zones_partitions.sql` | Samou & Amine | Controles a renforcer | Schemas de zone, partitions mensuelles et sequences pair/impair |
 | **08** | `sql/08_propagation_referentiel.sql` | Merzouk Amine | ✅ Prêt | Serveurs FDW et propagation automatique du référentiel `centre` $\rightarrow$ zones |
-| **09** | `sql/09_centre_transparent.sql` | Megharba Samou | ✅ Prêt | Vues globales sur `centre`, routage `INSTEAD OF INSERT`, bilan XML réparti |
+| **09** | `sql/09_centre_transparent.sql` | Megharba Samou | Optimisation a verifier | Vues globales, routage `INSTEAD OF INSERT`, bilan XML reparti |
 | **10** | `sql/10_tests_et_plans.sql` | Amine & Samou | Tests implementes ; anomalies a corriger | Validation, `EXPLAIN ANALYZE` et simulation de panne FDW |
 
 ### Exécution rapide sous Windows 11 (PowerShell)
@@ -117,6 +117,19 @@ bases de test ; `run_all.ps1` efface leur contenu. Les plans montrent aussi
 que la vue globale peut encore consulter les deux zones ; une consultation
 explicitement limitee a `z1_mes` interroge seulement zone1.
 
+Le diagnostic supplementaire, distinct des scripts 01 a 10, reproduit les
+limites actuelles et une simulation de panne. A executer exclusivement sur une
+base de test, sans operations simultanees et avec les droits d'administration :
+
+```powershell
+psql -h 127.0.0.1 -p 5432 -U postgres -d centre -v ON_ERROR_STOP=1 -P pager=off -f sql/diagnostic_complementaire.sql
+```
+
+Les insertions et options FDW de test sont annulees, mais les sequences
+avancent. Le diagnostic change temporairement les options de `srv_zone2` et
+suppose que le port local 1 est ferme. Sur le schema actuel, il montre que la
+zone accepte certains cas invalides ; la section 3.4 du rapport les explique.
+
 ---
 
 ## 4. Documentation de Coordination du Binôme
@@ -124,7 +137,8 @@ explicitement limitee a `z1_mes` interroge seulement zone1.
 - [`docs/contrat_conception_variante_A.md`](docs/contrat_conception_variante_A.md) : Contrat technique figé entre Amine et Samou (noms exacts des types, colonnes, tables et signatures de fonctions).
 - [`docs/plan_rapport_10_pages.md`](docs/plan_rapport_10_pages.md) : Répartition page par page du rapport final (10 pages max) et liste de toutes les questions théoriques/pratiques de l'énoncé.
 - [`data/README.md`](data/README.md) : Emplacement des 4 fichiers de la Variante A (`stations_A.csv`, `capteurs_A.csv`, `seuils_A.csv`, `lots_A.xml`).
-- [`rapport/rapport.md`](rapport/rapport.md) : Trame du rapport final avec les chiffres officiels vérifiés (`33 974 = 33 280 + 694`).
+- [`rapport/rapport.md`](rapport/rapport.md) : Rapport source, resultats, plans et limites constatees.
+- [`rapport/rapport.pdf`](rapport/rapport.pdf) : Version PDF de 4 pages. Pour la regenerer apres modification du Markdown : `python -m pip install reportlab`, puis `python rapport/generer_pdf.py`. Ce programme ne sert qu'a la mise en page du rapport.
 
 ---
 
@@ -134,7 +148,7 @@ explicitement limitee a `z1_mes` interroge seulement zone1.
 - [x] **Fin Étape 1** : `01` à `04` prêts à s'exécuter sans erreur (`.\run_all.ps1 -StopAt 4`) ; les 36 capteurs remontent via `SELECT * FROM capteur` ; les valeurs impossibles et capteurs inconnus sont rejetés ; les 3 opérations fonctionnent.
 - [x] **Fin Étape 2** : `05` et `06` prêts à s'exécuter (`.\run_all.ps1 -StopAt 6`) ; `lots_A.xml` chargé en pur SQL (`33 280` valides + `694` isolées = `33 974`) ; lots bruts interrogeables en XPath ; Bilan journalier XML généré.
 - [x] **Fin Étape 3 (scripts)** : `07` (partitions Samou) ✅, `08` (propagation Amine) ✅, `09` (transparence centre Samou) ✅ — chaîne 01→09 testée de bout en bout (33 280 mesures réparties, unicité des IDs, bilan XML depuis le centre).
-- [ ] **Fin Etape 3 (finale)** : coordination des IDs corrigee pour une reconstruction neuve ; verifier les plans, completer les tests de panne reelle et le rapport, puis valider toute la chaine chez chaque membre.
+- [ ] **Fin Etape 3 (finale)** : rapport et plans documentes ; corriger les controles locaux (capteur inconnu, type, champs manquants, doublons), revoir la gestion des dates, examiner l'optimisation de la vue globale et valider les pannes sur serveurs distincts.
 
 ---
 
