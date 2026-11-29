@@ -44,54 +44,48 @@ CREATE FOREIGN TABLE z2_mes.mesure_hydro (
     id_mesure BIGINT, code_capteur VARCHAR(15), instant_mesure TIMESTAMP,
     valeurs_hydro t_hydrometrie, id_lot BIGINT)
     SERVER srv_zone2 OPTIONS (schema_name 'public', table_name 'mesure_hydro');
--- Séquences miroir côté centre, MÊME parité que les zones (07) :
---   ids impairs -> zone1, ids pairs -> zone2  => unicité réseau garantie
---   (toutes les insertions passant par le routeur du centre)
-CREATE SEQUENCE IF NOT EXISTS seq_mesure_z1 INCREMENT BY 2 START WITH 1;
-CREATE SEQUENCE IF NOT EXISTS seq_mesure_z2 INCREMENT BY 2 START WITH 2;
-
 -- ----------------------------------------------------------------------------
 -- 2. Répartition physique : migration des mesures du centre vers les zones
---    (zone de la station du capteur). L'id est généré CÔTÉ ZONE par sa
---    séquence (impair en zone1, pair en zone2) -> unicité réseau garantie.
+--    Le trigger local attribue chaque ID a partir de la sequence de sa zone.
+--    La meme sequence sert aussi aux insertions effectuees directement en zone.
 -- ----------------------------------------------------------------------------
-INSERT INTO z1_mes.mesure_temperature (id_mesure, code_capteur, instant_mesure, temperature, id_lot)
-SELECT nextval('seq_mesure_z1'), mt.code_capteur, mt.instant_mesure, mt.temperature, mt.id_lot
+INSERT INTO z1_mes.mesure_temperature (code_capteur, instant_mesure, temperature, id_lot)
+SELECT mt.code_capteur, mt.instant_mesure, mt.temperature, mt.id_lot
 FROM mesure_temperature mt
 JOIN capteur c ON c.code_capteur = mt.code_capteur
 JOIN station s ON s.code_station = c.code_station
 WHERE s.zone = 1;
 
-INSERT INTO z2_mes.mesure_temperature (id_mesure, code_capteur, instant_mesure, temperature, id_lot)
-SELECT nextval('seq_mesure_z2'), mt.code_capteur, mt.instant_mesure, mt.temperature, mt.id_lot
+INSERT INTO z2_mes.mesure_temperature (code_capteur, instant_mesure, temperature, id_lot)
+SELECT mt.code_capteur, mt.instant_mesure, mt.temperature, mt.id_lot
 FROM mesure_temperature mt
 JOIN capteur c ON c.code_capteur = mt.code_capteur
 JOIN station s ON s.code_station = c.code_station
 WHERE s.zone = 2;
 
-INSERT INTO z1_mes.mesure_air (id_mesure, code_capteur, instant_mesure, valeurs_air, id_lot)
-SELECT nextval('seq_mesure_z1'), ma.code_capteur, ma.instant_mesure, ma.valeurs_air, ma.id_lot
+INSERT INTO z1_mes.mesure_air (code_capteur, instant_mesure, valeurs_air, id_lot)
+SELECT ma.code_capteur, ma.instant_mesure, ma.valeurs_air, ma.id_lot
 FROM mesure_air ma
 JOIN capteur c ON c.code_capteur = ma.code_capteur
 JOIN station s ON s.code_station = c.code_station
 WHERE s.zone = 1;
 
-INSERT INTO z2_mes.mesure_air (id_mesure, code_capteur, instant_mesure, valeurs_air, id_lot)
-SELECT nextval('seq_mesure_z2'), ma.code_capteur, ma.instant_mesure, ma.valeurs_air, ma.id_lot
+INSERT INTO z2_mes.mesure_air (code_capteur, instant_mesure, valeurs_air, id_lot)
+SELECT ma.code_capteur, ma.instant_mesure, ma.valeurs_air, ma.id_lot
 FROM mesure_air ma
 JOIN capteur c ON c.code_capteur = ma.code_capteur
 JOIN station s ON s.code_station = c.code_station
 WHERE s.zone = 2;
 
-INSERT INTO z1_mes.mesure_hydro (id_mesure, code_capteur, instant_mesure, valeurs_hydro, id_lot)
-SELECT nextval('seq_mesure_z1'), mh.code_capteur, mh.instant_mesure, mh.valeurs_hydro, mh.id_lot
+INSERT INTO z1_mes.mesure_hydro (code_capteur, instant_mesure, valeurs_hydro, id_lot)
+SELECT mh.code_capteur, mh.instant_mesure, mh.valeurs_hydro, mh.id_lot
 FROM mesure_hydro mh
 JOIN capteur c ON c.code_capteur = mh.code_capteur
 JOIN station s ON s.code_station = c.code_station
 WHERE s.zone = 1;
 
-INSERT INTO z2_mes.mesure_hydro (id_mesure, code_capteur, instant_mesure, valeurs_hydro, id_lot)
-SELECT nextval('seq_mesure_z2'), mh.code_capteur, mh.instant_mesure, mh.valeurs_hydro, mh.id_lot
+INSERT INTO z2_mes.mesure_hydro (code_capteur, instant_mesure, valeurs_hydro, id_lot)
+SELECT mh.code_capteur, mh.instant_mesure, mh.valeurs_hydro, mh.id_lot
 FROM mesure_hydro mh
 JOIN capteur c ON c.code_capteur = mh.code_capteur
 JOIN station s ON s.code_station = c.code_station
@@ -167,11 +161,11 @@ BEGIN
     JOIN capteur c ON c.code_station = s.code_station
     WHERE c.code_capteur = NEW.code_capteur;
     IF v_zone = 1 THEN
-        INSERT INTO z1_mes.mesure_temperature (id_mesure, code_capteur, instant_mesure, temperature, id_lot)
-        VALUES (nextval('seq_mesure_z1'), NEW.code_capteur, NEW.instant_mesure, NEW.temperature, NEW.id_lot);
+        INSERT INTO z1_mes.mesure_temperature (code_capteur, instant_mesure, temperature, id_lot)
+        VALUES (NEW.code_capteur, NEW.instant_mesure, NEW.temperature, NEW.id_lot) RETURNING id_mesure INTO NEW.id_mesure;
     ELSIF v_zone = 2 THEN
-        INSERT INTO z2_mes.mesure_temperature (id_mesure, code_capteur, instant_mesure, temperature, id_lot)
-        VALUES (nextval('seq_mesure_z2'), NEW.code_capteur, NEW.instant_mesure, NEW.temperature, NEW.id_lot);
+        INSERT INTO z2_mes.mesure_temperature (code_capteur, instant_mesure, temperature, id_lot)
+        VALUES (NEW.code_capteur, NEW.instant_mesure, NEW.temperature, NEW.id_lot) RETURNING id_mesure INTO NEW.id_mesure;
     ELSE
         RAISE EXCEPTION 'Capteur % inconnu du référentiel', NEW.code_capteur;
     END IF;
@@ -185,11 +179,11 @@ BEGIN
     JOIN capteur c ON c.code_station = s.code_station
     WHERE c.code_capteur = NEW.code_capteur;
     IF v_zone = 1 THEN
-        INSERT INTO z1_mes.mesure_air (id_mesure, code_capteur, instant_mesure, valeurs_air, id_lot)
-        VALUES (nextval('seq_mesure_z1'), NEW.code_capteur, NEW.instant_mesure, NEW.valeurs_air, NEW.id_lot);
+        INSERT INTO z1_mes.mesure_air (code_capteur, instant_mesure, valeurs_air, id_lot)
+        VALUES (NEW.code_capteur, NEW.instant_mesure, NEW.valeurs_air, NEW.id_lot) RETURNING id_mesure INTO NEW.id_mesure;
     ELSIF v_zone = 2 THEN
-        INSERT INTO z2_mes.mesure_air (id_mesure, code_capteur, instant_mesure, valeurs_air, id_lot)
-        VALUES (nextval('seq_mesure_z2'), NEW.code_capteur, NEW.instant_mesure, NEW.valeurs_air, NEW.id_lot);
+        INSERT INTO z2_mes.mesure_air (code_capteur, instant_mesure, valeurs_air, id_lot)
+        VALUES (NEW.code_capteur, NEW.instant_mesure, NEW.valeurs_air, NEW.id_lot) RETURNING id_mesure INTO NEW.id_mesure;
     ELSE
         RAISE EXCEPTION 'Capteur % inconnu du référentiel', NEW.code_capteur;
     END IF;
@@ -203,11 +197,11 @@ BEGIN
     JOIN capteur c ON c.code_station = s.code_station
     WHERE c.code_capteur = NEW.code_capteur;
     IF v_zone = 1 THEN
-        INSERT INTO z1_mes.mesure_hydro (id_mesure, code_capteur, instant_mesure, valeurs_hydro, id_lot)
-        VALUES (nextval('seq_mesure_z1'), NEW.code_capteur, NEW.instant_mesure, NEW.valeurs_hydro, NEW.id_lot);
+        INSERT INTO z1_mes.mesure_hydro (code_capteur, instant_mesure, valeurs_hydro, id_lot)
+        VALUES (NEW.code_capteur, NEW.instant_mesure, NEW.valeurs_hydro, NEW.id_lot) RETURNING id_mesure INTO NEW.id_mesure;
     ELSIF v_zone = 2 THEN
-        INSERT INTO z2_mes.mesure_hydro (id_mesure, code_capteur, instant_mesure, valeurs_hydro, id_lot)
-        VALUES (nextval('seq_mesure_z2'), NEW.code_capteur, NEW.instant_mesure, NEW.valeurs_hydro, NEW.id_lot);
+        INSERT INTO z2_mes.mesure_hydro (code_capteur, instant_mesure, valeurs_hydro, id_lot)
+        VALUES (NEW.code_capteur, NEW.instant_mesure, NEW.valeurs_hydro, NEW.id_lot) RETURNING id_mesure INTO NEW.id_mesure;
     ELSE
         RAISE EXCEPTION 'Capteur % inconnu du référentiel', NEW.code_capteur;
     END IF;

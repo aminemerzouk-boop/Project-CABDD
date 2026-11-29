@@ -5,7 +5,7 @@
 --           -P pager=off -f sql/10_tests_et_plans.sql
 -- Les tests d'ecriture sont annules par ROLLBACK. Les sequences PostgreSQL
 -- ne sont pas transactionnelles : les tests d'insertion avancent quand meme
--- les sequences du centre. Ne pas lancer en parallele avec des ecritures.
+-- les sequences des zones. Ne pas lancer en parallele avec des ecritures.
 -- Une erreur de validation interrompt le script si ON_ERROR_STOP=1.
 -- ============================================================================
 
@@ -193,32 +193,80 @@ BEGIN
 END $$;
 ROLLBACK;
 
-\echo '=== 5. Insertion transparente dans les deux zones (annulee) ==='
+\echo '=== 5. Insertions directes et transparentes dans les deux zones (annulees) ==='
+-- Alterner les insertions directes et depuis le centre verifie qu'elles
+-- consomment bien la meme sequence. Les ID fournis sont volontairement deja
+-- utilises : le trigger de zone doit les remplacer. ROLLBACK ne remet pas la
+-- sequence en arriere, y compris pour les tests ci-dessous.
+\connect zone1
+BEGIN;
+INSERT INTO mesure_temperature (id_mesure, code_capteur, instant_mesure, temperature)
+VALUES (1, 'BJ-01-T1', TIMESTAMP '2090-01-01 00:00:00' + pg_backend_pid() * interval '1 second', 20)
+RETURNING id_mesure AS direct \gset z1_
+ROLLBACK;
+\connect zone2
+BEGIN;
+INSERT INTO mesure_temperature (id_mesure, code_capteur, instant_mesure, temperature)
+VALUES (2, 'SE-01-T1', TIMESTAMP '2090-01-01 00:00:00' + pg_backend_pid() * interval '1 second', 21)
+RETURNING id_mesure AS direct \gset z2_
+ROLLBACK;
+\connect centre
+SELECT set_config('cabdd.test_id_z1', :'z1_direct', false),
+       set_config('cabdd.test_id_z2', :'z2_direct', false);
 BEGIN;
 DO $$
 DECLARE
     v_instant timestamp := timestamp '2090-01-01 00:00:00' + pg_backend_pid() * interval '1 second';
     v_id1 bigint;
     v_id2 bigint;
+    v_retour1 bigint;
+    v_retour2 bigint;
 BEGIN
     IF EXISTS (SELECT 1 FROM mesure_temperature
                WHERE code_capteur IN ('BJ-01-T1', 'SE-01-T1') AND instant_mesure = v_instant) THEN
         RAISE EXCEPTION 'ECHEC : les mesures de test existent deja';
     END IF;
-    INSERT INTO mesure_temperature (code_capteur, instant_mesure, temperature)
-    VALUES ('BJ-01-T1', v_instant, 20), ('SE-01-T1', v_instant, 21);
+    INSERT INTO mesure_temperature (id_mesure, code_capteur, instant_mesure, temperature)
+    VALUES (1, 'BJ-01-T1', v_instant, 20) RETURNING id_mesure INTO v_retour1;
+    INSERT INTO mesure_temperature (id_mesure, code_capteur, instant_mesure, temperature)
+    VALUES (2, 'SE-01-T1', v_instant, 21) RETURNING id_mesure INTO v_retour2;
+    -- Les trois types partagent la sequence de chaque zone.
+    INSERT INTO mesure_air (id_mesure, code_capteur, instant_mesure, valeurs_air)
+    VALUES (1, 'BJ-01-A1', v_instant, ROW(10, 20, 30)::t_qualite_air),
+           (2, 'SE-01-A1', v_instant, ROW(10, 20, 30)::t_qualite_air);
+    INSERT INTO mesure_hydro (id_mesure, code_capteur, instant_mesure, valeurs_hydro)
+    VALUES (1, 'BJ-01-H1', v_instant, ROW(55, 2)::t_hydrometrie),
+           (2, 'SE-01-H1', v_instant, ROW(55, 2)::t_hydrometrie);
     SELECT id_mesure INTO STRICT v_id1 FROM z1_mes.mesure_temperature
       WHERE code_capteur = 'BJ-01-T1' AND instant_mesure = v_instant;
     SELECT id_mesure INTO STRICT v_id2 FROM z2_mes.mesure_temperature
       WHERE code_capteur = 'SE-01-T1' AND instant_mesure = v_instant;
     IF mod(v_id1, 2) <> 1 OR mod(v_id2, 2) <> 0 OR v_id1 = v_id2 OR
+       v_id1 <> v_retour1 OR v_id2 <> v_retour2 OR
+       current_setting('cabdd.test_id_z1')::bigint = 1 OR
+       current_setting('cabdd.test_id_z2')::bigint = 2 OR
+       EXISTS (SELECT 1 FROM mesure WHERE id_mesure IN (
+           current_setting('cabdd.test_id_z1')::bigint,
+           current_setting('cabdd.test_id_z2')::bigint)) OR
+       v_id1 <= current_setting('cabdd.test_id_z1')::bigint OR
+       v_id2 <= current_setting('cabdd.test_id_z2')::bigint OR
+       (SELECT count(*) FROM mesure WHERE instant_mesure = v_instant AND
+           code_capteur IN ('BJ-01-T1', 'SE-01-T1', 'BJ-01-A1', 'SE-01-A1', 'BJ-01-H1', 'SE-01-H1')) <> 6 OR
+       (SELECT count(DISTINCT id_mesure) FROM mesure WHERE instant_mesure = v_instant AND
+           code_capteur IN ('BJ-01-T1', 'SE-01-T1', 'BJ-01-A1', 'SE-01-A1', 'BJ-01-H1', 'SE-01-H1')) <> 6 OR
+       (SELECT count(*) FROM mesure WHERE id_mesure IN (
+           SELECT id_mesure FROM mesure WHERE instant_mesure = v_instant AND
+           code_capteur IN ('BJ-01-T1', 'SE-01-T1', 'BJ-01-A1', 'SE-01-A1', 'BJ-01-H1', 'SE-01-H1'))) <> 6 OR
+       EXISTS (SELECT 1 FROM mesure WHERE instant_mesure = v_instant AND
+           ((code_capteur IN ('BJ-01-T1', 'BJ-01-A1', 'BJ-01-H1') AND mod(id_mesure, 2) <> 1) OR
+            (code_capteur IN ('SE-01-T1', 'SE-01-A1', 'SE-01-H1') AND mod(id_mesure, 2) <> 0))) OR
        EXISTS (SELECT 1 FROM z2_mes.mesure_temperature WHERE code_capteur = 'BJ-01-T1' AND instant_mesure = v_instant) OR
        EXISTS (SELECT 1 FROM z1_mes.mesure_temperature WHERE code_capteur = 'SE-01-T1' AND instant_mesure = v_instant) OR
        (SELECT count(*) FROM mesure WHERE id_mesure = v_id1) <> 1 OR
        (SELECT count(*) FROM mesure WHERE id_mesure = v_id2) <> 1 THEN
         RAISE EXCEPTION 'ECHEC : routage ou unicite des deux mesures de test';
     END IF;
-    RAISE NOTICE 'OK : BJ-01-T1 vers zone1 (id %) ; SE-01-T1 vers zone2 (id %)', v_id1, v_id2;
+    RAISE NOTICE 'OK : insertions directes puis 6 mesures routees, IDs distincts ; temperature zone1 % / zone2 %', v_id1, v_id2;
 END $$;
 ROLLBACK;
 
@@ -302,7 +350,7 @@ UNION ALL SELECT 'zone2', :'z2_prochain'::bigint;
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM tmp_cabdd_test_sequences t JOIN mesure m ON m.id_mesure = t.prochain_id) THEN
-        RAISE EXCEPTION 'ECHEC : prochaine valeur d''une sequence locale deja utilisee. Coordonner les sequences du centre et des zones.';
+        RAISE EXCEPTION 'ECHEC : prochaine valeur d''une sequence locale deja utilisee. Verifier la sequence et les donnees de la zone.';
     END IF;
     RAISE NOTICE 'OK : prochaines valeurs locales non encore utilisees (ne garantit pas les valeurs futures)';
 END $$;

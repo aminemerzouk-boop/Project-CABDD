@@ -8,11 +8,29 @@
 --   psql -d zone2 -v zone_num=2 -f sql/07_zones_partitions.sql
 -- ============================================================================
 
+-- Rejouer 07 sur une zone qui contient deja des mesures ne constitue pas une
+-- migration des anciennes sequences miroir. Interdire ce cas avant toute
+-- modification : reconstruire les bases de test ou preparer une migration
+-- specifique apres sauvegarde, sans ecritures concurrentes.
+DO $$
+DECLARE
+    v_table text;
+    v_existe boolean;
+BEGIN
+    FOREACH v_table IN ARRAY ARRAY['mesure_temperature', 'mesure_air', 'mesure_hydro'] LOOP
+        IF to_regclass('public.' || v_table) IS NOT NULL THEN
+            EXECUTE format('SELECT EXISTS (SELECT 1 FROM public.%I)', v_table) INTO v_existe;
+            IF v_existe THEN
+                RAISE EXCEPTION 'La zone contient deja des mesures : ne pas rejouer 07 sans migration et sauvegarde';
+            END IF;
+        END IF;
+    END LOOP;
+END $$;
+
 -- ----------------------------------------------------------------------------
--- 1. Types composés + copie locale du référentiel (nécessaire au contrôle
---    local des mesures : chaque zone valide seule ses propres mesures)
+-- 1. Types composes + copie locale du referentiel
 -- ----------------------------------------------------------------------------
--- Types idempotents (rejeu du script sans erreur)
+-- Types idempotents pour une zone sans mesures.
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 't_position') THEN
     CREATE TYPE t_position AS (latitude NUMERIC(9,6), longitude NUMERIC(9,6), altitude NUMERIC(7,2));
@@ -48,6 +66,21 @@ CREATE TABLE IF NOT EXISTS seuil_alerte (id_seuil SERIAL PRIMARY KEY, type_capte
 --    zone1 -> IDs IMPAIRS (INCREMENT 2 START 1), zone2 -> IDs PAIRS (START 2)
 -- ----------------------------------------------------------------------------
 CREATE SEQUENCE IF NOT EXISTS seq_mesure INCREMENT BY 2 START WITH :zone_num;
+SELECT set_config('cabdd.zone_num', :'zone_num', false);
+DO $$
+DECLARE
+    v_zone integer := current_setting('cabdd.zone_num')::integer;
+    v_increment bigint;
+    v_cycle boolean;
+    v_last bigint;
+BEGIN
+    SELECT seqincrement, seqcycle INTO STRICT v_increment, v_cycle
+    FROM pg_sequence WHERE seqrelid = 'public.seq_mesure'::regclass;
+    SELECT last_value INTO v_last FROM public.seq_mesure;
+    IF v_zone NOT IN (1, 2) OR v_increment <> 2 OR v_cycle OR mod(v_last, 2) <> mod(v_zone, 2) THEN
+        RAISE EXCEPTION 'Sequence seq_mesure incompatible avec la zone % : verifier parite, increment et absence de cycle', v_zone;
+    END IF;
+END $$;
 
 -- ----------------------------------------------------------------------------
 -- 3. Tables de mesures PARTITIONNÉES PAR MOIS (Variante A)
@@ -74,7 +107,7 @@ CREATE TABLE IF NOT EXISTS mesure_air (
 ) PARTITION BY RANGE (instant_mesure);
 
 CREATE TABLE IF NOT EXISTS mesure_hydro (
-    id_mesure BIGINT NOT NULL DEFAULT nextval('seq_mesure'),
+    id_mesure BIGINT NOT NULL,
     code_capteur VARCHAR(15) NOT NULL,  -- FK vers parent INHERITS non fiable : verif_zone() + CHECK couvrent l'intégrité
     instant_mesure TIMESTAMP NOT NULL,
     valeurs_hydro t_hydrometrie,
@@ -107,6 +140,32 @@ BEGIN
         END IF;
     END LOOP;
 END $$;
+
+-- Une seule source d'IDs par zone pour toutes les insertions, y compris celles
+-- provenant de postgres_fdw. Le trigger remplace aussi un ID fourni explicitement :
+-- aucun client ne peut choisir un ID qui contourne la sequence locale.
+-- Les valeurs consommees par nextval ne sont pas annulees par ROLLBACK.
+-- Les ALTER permettent aussi de supprimer l'ancien DEFAULT si le schema existe.
+ALTER TABLE mesure_temperature ALTER COLUMN id_mesure DROP DEFAULT;
+ALTER TABLE mesure_air ALTER COLUMN id_mesure DROP DEFAULT;
+ALTER TABLE mesure_hydro ALTER COLUMN id_mesure DROP DEFAULT;
+
+CREATE OR REPLACE FUNCTION attribuer_id_mesure_zone() RETURNS trigger AS $$
+BEGIN
+    NEW.id_mesure := nextval('public.seq_mesure');
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_attribuer_id ON mesure_temperature;
+CREATE TRIGGER trg_attribuer_id BEFORE INSERT ON mesure_temperature
+    FOR EACH ROW EXECUTE FUNCTION attribuer_id_mesure_zone();
+DROP TRIGGER IF EXISTS trg_attribuer_id ON mesure_air;
+CREATE TRIGGER trg_attribuer_id BEFORE INSERT ON mesure_air
+    FOR EACH ROW EXECUTE FUNCTION attribuer_id_mesure_zone();
+DROP TRIGGER IF EXISTS trg_attribuer_id ON mesure_hydro;
+CREATE TRIGGER trg_attribuer_id BEFORE INSERT ON mesure_hydro
+    FOR EACH ROW EXECUTE FUNCTION attribuer_id_mesure_zone();
 
 CREATE INDEX IF NOT EXISTS idx_mes_temp ON mesure_temperature (code_capteur, instant_mesure);
 CREATE INDEX IF NOT EXISTS idx_mes_air  ON mesure_air         (code_capteur, instant_mesure);

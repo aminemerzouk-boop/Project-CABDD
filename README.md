@@ -122,7 +122,7 @@ l'elimination automatique d'une zone dans la vue globale reste a verifier.
 - [x] **Fin Étape 1** : `01` à `04` prêts à s'exécuter sans erreur (`.\run_all.ps1 -StopAt 4`) ; les 36 capteurs remontent via `SELECT * FROM capteur` ; les valeurs impossibles et capteurs inconnus sont rejetés ; les 3 opérations fonctionnent.
 - [x] **Fin Étape 2** : `05` et `06` prêts à s'exécuter (`.\run_all.ps1 -StopAt 6`) ; `lots_A.xml` chargé en pur SQL (`33 280` valides + `694` isolées = `33 974`) ; lots bruts interrogeables en XPath ; Bilan journalier XML généré.
 - [x] **Fin Étape 3 (scripts)** : `07` (partitions Samou) ✅, `08` (propagation Amine) ✅, `09` (transparence centre Samou) ✅ — chaîne 01→09 testée de bout en bout (33 280 mesures réparties, unicité des IDs, bilan XML depuis le centre).
-- [ ] **Fin Etape 3 (finale)** : tests du script 10 implementes ; corriger la coordination des IDs, examiner les plans, completer les tests de panne reelle et le rapport, puis valider toute la chaine.
+- [ ] **Fin Etape 3 (finale)** : coordination des IDs corrigee pour une reconstruction neuve ; verifier les plans, completer les tests de panne reelle et le rapport, puis valider toute la chaine chez chaque membre.
 
 ---
 
