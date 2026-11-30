@@ -175,6 +175,9 @@ BEGIN
                -- (3) Format invalide (date non ISO/calendrier invalide, virgule decimale, type incoherent)
                WHEN to_timestamp_iso_safe(b.instant_txt) IS NULL
                  OR b.type_txt <> c.type_capteur::text
+                 OR b.code_station_lot <> c.code_station
+                 OR to_timestamp_iso_safe(b.instant_txt)::date < c.date_mise_en_service
+                 OR (c.date_retrait IS NOT NULL AND to_timestamp_iso_safe(b.instant_txt)::date > c.date_retrait)
                  OR (c.type_capteur = 'temperature' AND to_numeric_safe(b.valeur_txt) IS NULL)
                  OR (c.type_capteur = 'air' AND (
                         to_numeric_safe(b.pm25_txt) IS NULL OR
@@ -236,7 +239,7 @@ BEGIN
        SET detail_motif = CASE motif
            WHEN 'capteur_inconnu'   THEN 'Capteur absent du referentiel : ' || coalesce(capteur_txt, 'NULL')
            WHEN 'valeur_manquante'  THEN 'Attribut obligatoire manquant ou vide dans <mesure/>'
-           WHEN 'format_invalide'   THEN 'Format de nombre (ex. virgule) ou timestamp ISO invalide'
+           WHEN 'format_invalide'   THEN 'Format, type, station ou periode de service invalide'
            WHEN 'valeur_impossible' THEN 'Grandeur hors limites physiques autorisees par le schema'
            WHEN 'doublon'           THEN coalesce(detail_motif, 'Couple (capteur, instant) deja present en base')
        END
@@ -281,9 +284,9 @@ BEGIN
         FROM tmp_mesures_qualifiees
         WHERE motif IS NULL;
 
-    EXCEPTION WHEN others THEN
-        -- Repli granulaire : si le fichier contient une anomalie totalement imprevue,
-        -- seule la mesure fautive est isolee et toutes les autres sont chargees !
+    EXCEPTION WHEN unique_violation OR check_violation OR not_null_violation OR foreign_key_violation OR numeric_value_out_of_range THEN
+        -- Repli granulaire pour les violations de donnees prevues. Les erreurs
+        -- non interceptees, notamment de connexion, restent visibles au client.
         v_mesures_valides := 0;
         FOR r IN
             SELECT * FROM tmp_mesures_qualifiees WHERE motif IS NULL ORDER BY rid
@@ -300,14 +303,14 @@ BEGIN
                     VALUES (r.capteur_txt, r.instant_ts, r.id_lot, ROW(r.hum_num, r.pluie_num)::t_hydrometrie);
                 END IF;
                 v_mesures_valides := v_mesures_valides + 1;
-            EXCEPTION WHEN others THEN
+            EXCEPTION WHEN unique_violation OR check_violation OR not_null_violation OR foreign_key_violation OR numeric_value_out_of_range THEN
                 INSERT INTO mesure_isolee (
                     id_lot, code_station_lot, code_capteur_txt, instant_txt,
                     mesure_xml, motif, detail_motif
                 )
                 VALUES (
                     r.id_lot, r.code_station_lot, r.capteur_txt, r.instant_txt,
-                    r.mesure_xml, 'valeur_impossible',
+                    r.mesure_xml, CASE WHEN SQLSTATE = '23505' THEN 'doublon'::motif_rejet_enum ELSE 'valeur_impossible'::motif_rejet_enum END,
                     'Erreur imprevue interceptee a l''insertion : ' || SQLERRM
                 );
             END;

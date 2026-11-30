@@ -12,6 +12,7 @@
 DROP TABLE IF EXISTS mesure_temperature, mesure_air, mesure_hydro, mesure CASCADE;
 DROP TABLE IF EXISTS mesure_isolee, lot_brut CASCADE;
 DROP TABLE IF EXISTS capteur_temperature, capteur_air, capteur_hydro, capteur CASCADE;
+DROP TABLE IF EXISTS registre_capteur CASCADE;
 DROP TABLE IF EXISTS seuil_alerte, station CASCADE;
 DROP SEQUENCE IF EXISTS seq_mesure CASCADE;
 DROP TYPE IF EXISTS t_hydrometrie, t_qualite_air, t_position CASCADE;
@@ -81,6 +82,12 @@ CREATE TABLE station (
         (position).longitude BETWEEN -180 AND 180 AND
         (position).altitude  BETWEEN -500 AND 9000
     )
+);
+
+-- Table de cles globales : la cle primaire arbitre aussi les insertions
+-- simultanees dans des tables filles differentes de la hierarchie.
+CREATE TABLE registre_capteur (
+    code_capteur VARCHAR(15) PRIMARY KEY
 );
 
 -- 3.2 Hiérarchie de capteurs (généralisation par INHERITS)
@@ -175,7 +182,7 @@ CREATE SEQUENCE seq_mesure START WITH 1 INCREMENT BY 1;
 
 CREATE TABLE mesure (
     id_mesure      BIGINT      PRIMARY KEY DEFAULT nextval('seq_mesure'),
-    code_capteur   VARCHAR(15) NOT NULL,
+    code_capteur   VARCHAR(15) NOT NULL REFERENCES registre_capteur(code_capteur),
     instant_mesure TIMESTAMP   NOT NULL,
     id_lot         BIGINT      REFERENCES lot_brut(id_lot),
     UNIQUE (code_capteur, instant_mesure)
@@ -186,6 +193,7 @@ CREATE TABLE mesure_temperature (
     PRIMARY KEY (id_mesure),
     UNIQUE (code_capteur, instant_mesure),
     FOREIGN KEY (id_lot) REFERENCES lot_brut(id_lot),
+    FOREIGN KEY (code_capteur) REFERENCES registre_capteur(code_capteur),
     CONSTRAINT chk_temperature_physique CHECK (
         temperature BETWEEN -60 AND 60
     )
@@ -196,6 +204,7 @@ CREATE TABLE mesure_air (
     PRIMARY KEY (id_mesure),
     UNIQUE (code_capteur, instant_mesure),
     FOREIGN KEY (id_lot) REFERENCES lot_brut(id_lot),
+    FOREIGN KEY (code_capteur) REFERENCES registre_capteur(code_capteur),
     CONSTRAINT chk_air_physique CHECK (
         (valeurs_air).pm25 IS NOT NULL AND
         (valeurs_air).pm10 IS NOT NULL AND
@@ -211,6 +220,7 @@ CREATE TABLE mesure_hydro (
     PRIMARY KEY (id_mesure),
     UNIQUE (code_capteur, instant_mesure),
     FOREIGN KEY (id_lot) REFERENCES lot_brut(id_lot),
+    FOREIGN KEY (code_capteur) REFERENCES registre_capteur(code_capteur),
     CONSTRAINT chk_hydro_physique CHECK (
         (valeurs_hydro).humidite IS NOT NULL AND
         (valeurs_hydro).pluie    IS NOT NULL AND
@@ -232,30 +242,33 @@ CREATE INDEX idx_mesure_hydro_instant ON mesure_hydro       (instant_mesure);
 CREATE OR REPLACE FUNCTION fn_unicite_globale_capteur()
 RETURNS TRIGGER AS $$
 BEGIN
-    IF TG_OP = 'INSERT' OR NEW.code_capteur IS DISTINCT FROM OLD.code_capteur THEN
-        IF EXISTS (SELECT 1 FROM capteur WHERE code_capteur = NEW.code_capteur) THEN
-            RAISE EXCEPTION 'Le code capteur % existe deja dans la hierarchie capteur.', NEW.code_capteur
-                USING ERRCODE = 'unique_violation';
-        END IF;
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO registre_capteur (code_capteur) VALUES (NEW.code_capteur);
+    ELSIF TG_OP = 'DELETE' THEN
+        DELETE FROM registre_capteur WHERE code_capteur = OLD.code_capteur;
+        RETURN OLD;
+    ELSIF NEW.code_capteur IS DISTINCT FROM OLD.code_capteur THEN
+        UPDATE registre_capteur SET code_capteur = NEW.code_capteur
+        WHERE code_capteur = OLD.code_capteur;
     END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trg_unicite_capteur_mere
-    BEFORE INSERT OR UPDATE OF code_capteur ON capteur
+    BEFORE INSERT OR DELETE OR UPDATE OF code_capteur ON capteur
     FOR EACH ROW EXECUTE FUNCTION fn_unicite_globale_capteur();
 
 CREATE TRIGGER trg_unicite_capteur_temp
-    BEFORE INSERT OR UPDATE OF code_capteur ON capteur_temperature
+    BEFORE INSERT OR DELETE OR UPDATE OF code_capteur ON capteur_temperature
     FOR EACH ROW EXECUTE FUNCTION fn_unicite_globale_capteur();
 
 CREATE TRIGGER trg_unicite_capteur_air
-    BEFORE INSERT OR UPDATE OF code_capteur ON capteur_air
+    BEFORE INSERT OR DELETE OR UPDATE OF code_capteur ON capteur_air
     FOR EACH ROW EXECUTE FUNCTION fn_unicite_globale_capteur();
 
 CREATE TRIGGER trg_unicite_capteur_hydro
-    BEFORE INSERT OR UPDATE OF code_capteur ON capteur_hydro
+    BEFORE INSERT OR DELETE OR UPDATE OF code_capteur ON capteur_hydro
     FOR EACH ROW EXECUTE FUNCTION fn_unicite_globale_capteur();
 
 -- 5.2 Protection contre la suppression d'un capteur déjà référencé par des mesures
@@ -268,6 +281,20 @@ BEGIN
                 USING ERRCODE = 'foreign_key_violation';
         END IF;
     END IF;
+    IF TG_OP = 'UPDATE' AND (
+       NEW.code_station IS DISTINCT FROM OLD.code_station OR
+       NEW.type_capteur IS DISTINCT FROM OLD.type_capteur OR
+       NEW.date_mise_en_service IS DISTINCT FROM OLD.date_mise_en_service OR
+       NEW.date_retrait IS DISTINCT FROM OLD.date_retrait) AND EXISTS (
+        SELECT 1 FROM mesure m WHERE m.code_capteur = OLD.code_capteur AND (
+            NEW.code_station IS DISTINCT FROM OLD.code_station OR
+            NEW.type_capteur IS DISTINCT FROM OLD.type_capteur OR
+            m.instant_mesure::date < NEW.date_mise_en_service OR
+            (NEW.date_retrait IS NOT NULL AND m.instant_mesure::date > NEW.date_retrait))
+    ) THEN
+        RAISE EXCEPTION 'Modification incompatible avec les mesures du capteur %', OLD.code_capteur
+            USING ERRCODE = 'check_violation';
+    END IF;
     IF TG_OP = 'DELETE' THEN
         RETURN OLD;
     END IF;
@@ -276,19 +303,19 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trg_no_del_capteur_mere
-    BEFORE DELETE OR UPDATE OF code_capteur ON capteur
+    BEFORE DELETE OR UPDATE ON capteur
     FOR EACH ROW EXECUTE FUNCTION fn_protection_suppression_capteur();
 
 CREATE TRIGGER trg_no_del_capteur_temp
-    BEFORE DELETE OR UPDATE OF code_capteur ON capteur_temperature
+    BEFORE DELETE OR UPDATE ON capteur_temperature
     FOR EACH ROW EXECUTE FUNCTION fn_protection_suppression_capteur();
 
 CREATE TRIGGER trg_no_del_capteur_air
-    BEFORE DELETE OR UPDATE OF code_capteur ON capteur_air
+    BEFORE DELETE OR UPDATE ON capteur_air
     FOR EACH ROW EXECUTE FUNCTION fn_protection_suppression_capteur();
 
 CREATE TRIGGER trg_no_del_capteur_hydro
-    BEFORE DELETE OR UPDATE OF code_capteur ON capteur_hydro
+    BEFORE DELETE OR UPDATE ON capteur_hydro
     FOR EACH ROW EXECUTE FUNCTION fn_protection_suppression_capteur();
 
 -- 5.3 Vérification d'existence et de cohérence de type du capteur lors d'une mesure
@@ -296,14 +323,25 @@ CREATE OR REPLACE FUNCTION fn_integrite_mesure_capteur()
 RETURNS TRIGGER AS $$
 DECLARE
     v_type type_capteur_enum;
+    v_debut DATE;
+    v_fin DATE;
 BEGIN
-    SELECT c.type_capteur INTO v_type
+    IF TG_TABLE_NAME = 'mesure' THEN
+        RAISE EXCEPTION 'Inserer la mesure dans une table de type' USING ERRCODE = 'check_violation';
+    END IF;
+    SELECT c.type_capteur, c.date_mise_en_service, c.date_retrait INTO v_type, v_debut, v_fin
     FROM capteur c
-    WHERE c.code_capteur = NEW.code_capteur;
+    WHERE c.code_capteur = NEW.code_capteur
+    FOR SHARE;
 
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Mesure refusee : le capteur % est absent du referentiel.', NEW.code_capteur
             USING ERRCODE = 'foreign_key_violation';
+    END IF;
+
+    IF NEW.instant_mesure::date < v_debut OR (v_fin IS NOT NULL AND NEW.instant_mesure::date > v_fin) THEN
+        RAISE EXCEPTION 'Mesure hors periode de service du capteur %', NEW.code_capteur
+            USING ERRCODE = 'check_violation';
     END IF;
 
     IF (TG_TABLE_NAME = 'mesure_temperature' AND v_type <> 'temperature')
@@ -319,17 +357,17 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TRIGGER trg_fk_mesure_mere
-    BEFORE INSERT OR UPDATE OF code_capteur ON mesure
+    BEFORE INSERT OR UPDATE OF code_capteur, instant_mesure ON mesure
     FOR EACH ROW EXECUTE FUNCTION fn_integrite_mesure_capteur();
 
 CREATE TRIGGER trg_fk_mesure_temp
-    BEFORE INSERT OR UPDATE OF code_capteur ON mesure_temperature
+    BEFORE INSERT OR UPDATE OF code_capteur, instant_mesure ON mesure_temperature
     FOR EACH ROW EXECUTE FUNCTION fn_integrite_mesure_capteur();
 
 CREATE TRIGGER trg_fk_mesure_air
-    BEFORE INSERT OR UPDATE OF code_capteur ON mesure_air
+    BEFORE INSERT OR UPDATE OF code_capteur, instant_mesure ON mesure_air
     FOR EACH ROW EXECUTE FUNCTION fn_integrite_mesure_capteur();
 
 CREATE TRIGGER trg_fk_mesure_hydro
-    BEFORE INSERT OR UPDATE OF code_capteur ON mesure_hydro
+    BEFORE INSERT OR UPDATE OF code_capteur, instant_mesure ON mesure_hydro
     FOR EACH ROW EXECUTE FUNCTION fn_integrite_mesure_capteur();

@@ -167,7 +167,8 @@ BEGIN
         INSERT INTO z2_mes.mesure_temperature (code_capteur, instant_mesure, temperature, id_lot)
         VALUES (NEW.code_capteur, NEW.instant_mesure, NEW.temperature, NEW.id_lot) RETURNING id_mesure INTO NEW.id_mesure;
     ELSE
-        RAISE EXCEPTION 'Capteur % inconnu du référentiel', NEW.code_capteur;
+        RAISE EXCEPTION 'Capteur % inconnu du referentiel', NEW.code_capteur
+            USING ERRCODE = 'foreign_key_violation';
     END IF;
     RETURN NEW;
 END $$ LANGUAGE plpgsql;
@@ -185,7 +186,8 @@ BEGIN
         INSERT INTO z2_mes.mesure_air (code_capteur, instant_mesure, valeurs_air, id_lot)
         VALUES (NEW.code_capteur, NEW.instant_mesure, NEW.valeurs_air, NEW.id_lot) RETURNING id_mesure INTO NEW.id_mesure;
     ELSE
-        RAISE EXCEPTION 'Capteur % inconnu du référentiel', NEW.code_capteur;
+        RAISE EXCEPTION 'Capteur % inconnu du referentiel', NEW.code_capteur
+            USING ERRCODE = 'foreign_key_violation';
     END IF;
     RETURN NEW;
 END $$ LANGUAGE plpgsql;
@@ -203,7 +205,8 @@ BEGIN
         INSERT INTO z2_mes.mesure_hydro (code_capteur, instant_mesure, valeurs_hydro, id_lot)
         VALUES (NEW.code_capteur, NEW.instant_mesure, NEW.valeurs_hydro, NEW.id_lot) RETURNING id_mesure INTO NEW.id_mesure;
     ELSE
-        RAISE EXCEPTION 'Capteur % inconnu du référentiel', NEW.code_capteur;
+        RAISE EXCEPTION 'Capteur % inconnu du referentiel', NEW.code_capteur
+            USING ERRCODE = 'foreign_key_violation';
     END IF;
     RETURN NEW;
 END $$ LANGUAGE plpgsql;

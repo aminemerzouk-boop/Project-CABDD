@@ -74,7 +74,7 @@ Sur une instance PostgreSQL vierge (depuis la racine du dépôt, après dépôt 
 | **04** | `sql/04_referentiel_csv.sql` | Megharba Samou | ✅ Prêt | Transformation des 3 CSV plats vers le modèle RO + tests contraintes |
 | **05** | `sql/05_chargement_xml.sql` | Merzouk Amine | ✅ Prêt | Lecture SQL de `lots_A.xml`, XPath sur lots bruts, tri valides / isolées |
 | **06** | `sql/06_rapport_xml.sql` | Megharba Samou | ✅ Prêt | Requête/fonction SQL/XML du **Bilan journalier** paramétré |
-| **07** | `sql/07_zones_partitions.sql` | Samou & Amine | Controles a renforcer | Schemas de zone, partitions mensuelles et sequences pair/impair |
+| **07** | `sql/07_zones_partitions.sql` | Samou & Amine | ✅ Contrôles testés | Schémas de zone, partitions mensuelles et séquences pair/impair |
 | **08** | `sql/08_propagation_referentiel.sql` | Merzouk Amine | ✅ Prêt | Serveurs FDW et propagation automatique du référentiel `centre` $\rightarrow$ zones |
 | **09** | `sql/09_centre_transparent.sql` | Megharba Samou | Optimisation a verifier | Vues globales, routage `INSTEAD OF INSERT`, bilan XML reparti |
 | **10** | `sql/10_tests_et_plans.sql` | Amine & Samou | Tests implementes ; anomalies a corriger | Validation, `EXPLAIN ANALYZE` et simulation de panne FDW |
@@ -110,25 +110,36 @@ Le trigger local remplace aussi les IDs fournis explicitement par un client.
 Les IDs impairs appartiennent a zone1, les pairs a zone2. Les tests alternent
 insertions directes et routages et verifient le resultat de `RETURNING`.
 
-**Ancienne installation :** ne pas rejouer `07` ou `09` sur des zones deja
-remplies : les anciennes sequences ne sont pas automatiquement migrees. Le
-script `07` refuse maintenant ce cas. Sauvegarder avant de reconstruire les
-bases de test ; `run_all.ps1` efface leur contenu. Les plans montrent aussi
-que la vue globale peut encore consulter les deux zones ; une consultation
-explicitement limitee a `z1_mes` interroge seulement zone1.
+**Ancienne installation :** le script `07` exige une zone vierge, même vide.
+Ne rejouez pas `09` sur des zones déjà utilisées. Sauvegardez les données avant
+reconstruction : `run_all.ps1` efface les trois bases. Aucune migration
+automatique des anciens schémas et données n'est fournie.
 
-Le diagnostic supplementaire, distinct des scripts 01 a 10, reproduit les
-limites actuelles et une simulation de panne. A executer exclusivement sur une
-base de test, sans operations simultanees et avec les droits d'administration :
+Les contrôles vérifient l'existence et le type du capteur, sa zone, les champs
+des composites, les bornes, les doublons et la période de service. Les dates de
+mise en service et de retrait sont inclusives. Une mesure XML dont le capteur ne
+correspond pas à la station ou dont la date est hors période est isolée sous
+`format_invalide`. L'insertion directe dans la table mère des mesures est
+refusée avant distribution ; utilisez une table typée. Après distribution, les
+vues globales routent les insertions mais pas les modifications ou suppressions.
+
+Pour tester le centre **après 05 et avant 09** :
+
+```powershell
+psql -h 127.0.0.1 -p 5432 -U postgres -d centre -v ON_ERROR_STOP=1 -P pager=off -f sql/test_integrite_centre.sql
+```
+
+Après 10, exécutez les tests locaux, routés, XML et la simulation de panne :
 
 ```powershell
 psql -h 127.0.0.1 -p 5432 -U postgres -d centre -v ON_ERROR_STOP=1 -P pager=off -f sql/diagnostic_complementaire.sql
 ```
 
-Les insertions et options FDW de test sont annulees, mais les sequences
-avancent. Le diagnostic change temporairement les options de `srv_zone2` et
-suppose que le port local 1 est ferme. Sur le schema actuel, il montre que la
-zone accepte certains cas invalides ; la section 3.4 du rapport les explique.
+Ces tests sont réservés à une base de test, sans opérations simultanées. Leurs
+écritures sont annulées mais les séquences avancent. La simulation modifie
+provisoirement les options de `srv_zone2`, exige les droits d'administration et
+suppose le port local 1 fermé. Elle ne remplace pas un test réel de panne sur
+serveurs distincts. La vue globale peut encore consulter les deux zones.
 
 ---
 
@@ -138,7 +149,7 @@ zone accepte certains cas invalides ; la section 3.4 du rapport les explique.
 - [`docs/plan_rapport_10_pages.md`](docs/plan_rapport_10_pages.md) : Répartition page par page du rapport final (10 pages max) et liste de toutes les questions théoriques/pratiques de l'énoncé.
 - [`data/README.md`](data/README.md) : Emplacement des 4 fichiers de la Variante A (`stations_A.csv`, `capteurs_A.csv`, `seuils_A.csv`, `lots_A.xml`).
 - [`rapport/rapport.md`](rapport/rapport.md) : Rapport source, resultats, plans et limites constatees.
-- [`rapport/rapport.pdf`](rapport/rapport.pdf) : Version PDF de 4 pages. Pour la regenerer apres modification du Markdown : `python -m pip install reportlab`, puis `python rapport/generer_pdf.py`. Ce programme ne sert qu'a la mise en page du rapport.
+- [`rapport/rapport.pdf`](rapport/rapport.pdf) : Version PDF. Pour la régénérer après modification du Markdown : `python -m pip install reportlab`, puis `python rapport/generer_pdf.py`. Ce programme ne sert qu'a la mise en page du rapport.
 
 ---
 
@@ -148,7 +159,7 @@ zone accepte certains cas invalides ; la section 3.4 du rapport les explique.
 - [x] **Fin Étape 1** : `01` à `04` prêts à s'exécuter sans erreur (`.\run_all.ps1 -StopAt 4`) ; les 36 capteurs remontent via `SELECT * FROM capteur` ; les valeurs impossibles et capteurs inconnus sont rejetés ; les 3 opérations fonctionnent.
 - [x] **Fin Étape 2** : `05` et `06` prêts à s'exécuter (`.\run_all.ps1 -StopAt 6`) ; `lots_A.xml` chargé en pur SQL (`33 280` valides + `694` isolées = `33 974`) ; lots bruts interrogeables en XPath ; Bilan journalier XML généré.
 - [x] **Fin Étape 3 (scripts)** : `07` (partitions Samou) ✅, `08` (propagation Amine) ✅, `09` (transparence centre Samou) ✅ — chaîne 01→09 testée de bout en bout (33 280 mesures réparties, unicité des IDs, bilan XML depuis le centre).
-- [ ] **Fin Etape 3 (finale)** : rapport et plans documentes ; corriger les controles locaux (capteur inconnu, type, champs manquants, doublons), revoir la gestion des dates, examiner l'optimisation de la vue globale et valider les pannes sur serveurs distincts.
+- [ ] **Fin Étape 3 (finale)** : contrôles corrigés et tests rejoués ; l’optimisation de la vue globale et les pannes sur serveurs distincts restent à valider.
 
 ---
 
