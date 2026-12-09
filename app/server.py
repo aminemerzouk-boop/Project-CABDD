@@ -93,6 +93,59 @@ def api_stations():
     """)
 
 
+
+ISOLATION_MOTIFS = frozenset(("valeur_impossible", "valeur_manquante", "format_invalide", "capteur_inconnu", "doublon"))
+PAGE_SIZE = 20
+
+
+def one_param(params, key, default=""):
+    values = params.get(key, [default])
+    if len(values) != 1:
+        raise InputError("Parametre invalide.")
+    return values[0]
+
+
+def api_station(params):
+    code = one_param(params, "code")
+    if not code or len(code) > 10 or "\x00" in code:
+        raise InputError("Code station invalide.")
+    # Encode user input as hex, then decode inside PostgreSQL, without SQL quoting.
+    code_hex = code.encode("utf-8").hex()
+    return json_query("""
+        SELECT COALESCE((SELECT json_build_object(
+          'code', s.code_station, 'nom', s.nom, 'wilaya', s.wilaya, 'zone', s.zone,
+          'capteurs', COALESCE((SELECT json_agg(json_build_object(
+              'code', c.code_capteur, 'type', c.type_capteur, 'etat', c.etat,
+              'mise_en_service', c.date_mise_en_service, 'retrait', c.date_retrait
+            ) ORDER BY c.code_capteur) FROM capteur c WHERE c.code_station = s.code_station), '[]'::json)
+        ) FROM station s WHERE s.code_station = convert_from(decode('%s', 'hex'), 'UTF8')), 'null'::json)::text
+    """ % code_hex)
+
+
+def api_isolees(params):
+    motif = one_param(params, "motif", "tous")
+    offset_text = one_param(params, "offset", "0")
+    if motif != "tous" and motif not in ISOLATION_MOTIFS:
+        raise InputError("Motif invalide.")
+    if not re.fullmatch(r"[0-9]{1,8}", offset_text):
+        raise InputError("Position de page invalide.")
+    offset = int(offset_text)
+    # The only interpolated SQL fragment comes from a fixed allowlist.
+    condition = "TRUE" if motif == "tous" else "motif = '%s'" % motif
+    return json_query("""
+        WITH counts AS (SELECT motif::text AS motif, count(*) AS n FROM mesure_isolee GROUP BY motif),
+        page AS (
+          SELECT id_rejet, id_lot, code_station_lot, code_capteur_txt, instant_txt,
+                 motif::text AS motif, detail_motif, mesure_xml::text AS mesure_xml
+          FROM mesure_isolee WHERE %s ORDER BY id_rejet LIMIT %d OFFSET %d
+        )
+        SELECT json_build_object(
+          'total', (SELECT count(*) FROM mesure_isolee WHERE %s),
+          'comptes', COALESCE((SELECT json_object_agg(motif, n) FROM counts), '{}'::json),
+          'lignes', COALESCE((SELECT json_agg(row_to_json(page) ORDER BY id_rejet) FROM page), '[]'::json),
+          'offset', %d, 'limite', %d)::text
+    """ % (condition, PAGE_SIZE, offset, condition, offset, PAGE_SIZE))
+
 def parse_bilan_dates(params):
     values = []
     for name in ("debut", "fin"):
@@ -171,6 +224,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(api_zones())
             elif url.path == "/api/stations":
                 self._json(api_stations())
+            elif url.path == "/api/station":
+                result = api_station(parse_qs(url.query, keep_blank_values=True))
+                if result is None:
+                    self._json({"error": "Station introuvable."}, 404)
+                else:
+                    self._json(result)
+            elif url.path == "/api/isolees":
+                self._json(api_isolees(parse_qs(url.query, keep_blank_values=True)))
             elif url.path == "/api/bilan":
                 self._json(api_bilan(parse_qs(url.query, keep_blank_values=True)))
             elif url.path == "/api/explain":

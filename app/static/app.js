@@ -1,7 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => document.querySelectorAll(selector);
 const number = (value) => Number(value).toLocaleString("fr-FR");
-const state = { site: "centre", kpi: null, zones: null, stations: null, xml: null, refreshId: 0 };
+const state = { site: "centre", kpi: null, zones: null, stations: null, xml: null, refreshId: 0, stationRequest: 0, isolationRequest: 0, motif: "tous", offset: 0 };
 
 async function get(url) {
   let response;
@@ -28,7 +28,8 @@ function showView(view) {
     if (active) el.setAttribute("aria-current", "page");
     else el.removeAttribute("aria-current");
   });
-  $("#breadcrumb").textContent = { network: "Vue du r\u00e9seau", bilan: "Bilan journalier", plans: "Plans d'ex\u00e9cution" }[view];
+  if (view === "isolees") loadIsolees();
+  $("#breadcrumb").textContent = { network: "Vue du r\u00e9seau", isolees: "Mesures isol\u00e9es", bilan: "Bilan journalier", plans: "Plans d'ex\u00e9cution" }[view];
 }
 $$(".nav-item").forEach((button) => button.addEventListener("click", () => showView(button.dataset.view)));
 
@@ -129,8 +130,11 @@ function renderSite() {
   shown.forEach((item) => {
     const tr = document.createElement("tr");
     const station = document.createElement("td");
-    station.textContent = item.nom;
-    const code = document.createElement("small"); code.textContent = item.code; station.append(code);
+    const stationButton = document.createElement("button");
+    stationButton.type = "button"; stationButton.className = "station-link";
+    stationButton.textContent = item.nom;
+    stationButton.addEventListener("click", () => openStation(item.code));
+    const code = document.createElement("small"); code.textContent = item.code; station.append(stationButton, code);
     const wilaya = document.createElement("td"); wilaya.textContent = item.wilaya;
     const sensors = document.createElement("td"); sensors.textContent = number(item.capteurs);
     const zoneCell = document.createElement("td"), pill = document.createElement("span");
@@ -144,7 +148,119 @@ $$(".node").forEach((button) => button.addEventListener("click", () => {
   renderSite();
   $(".details-heading").scrollIntoView({behavior: "smooth", block: "center"});
 }));
-$("#refresh").addEventListener("click", loadNetwork);
+$("#refresh").addEventListener("click", () => { loadNetwork(); if ($("#view-isolees").classList.contains("active")) loadIsolees(); });
+
+const sensorTypes = {temperature: "Temp\u00e9rature", air: "Qualit\u00e9 de l'air", hydro: "Hydrom\u00e9trie"};
+const sensorStates = {actif: "Actif", hors_service: "Hors service", maintenance: "Maintenance", retire: "Retir\u00e9", defaillant: "D\u00e9faillant"};
+const motifs = {
+  tous: "Tous les motifs", valeur_impossible: "Valeur impossible", valeur_manquante: "Valeur manquante",
+  format_invalide: "Format invalide", capteur_inconnu: "Capteur inconnu", doublon: "Doublon"
+};
+
+function cell(text) {
+  const td = document.createElement("td");
+  td.textContent = text == null || text === "" ? "\u2014" : String(text);
+  return td;
+}
+
+async function openStation(code) {
+  const request = ++state.stationRequest;
+  const dialog = $("#station-dialog"), content = $("#station-dialog-content");
+  message("#station-dialog-error", "");
+  $("#station-dialog-title").textContent = "Station " + code;
+  $("#station-dialog-subtitle").textContent = "Consultation du r\u00e9f\u00e9rentiel du centre";
+  content.replaceChildren(note("Chargement des capteurs\u2026"));
+  if (!dialog.open) dialog.showModal();
+  try {
+    const data = await get(`/api/station?${new URLSearchParams({code})}`);
+    if (request !== state.stationRequest || !dialog.open) return;
+    $("#station-dialog-title").textContent = data.nom;
+    $("#station-dialog-subtitle").textContent = `${data.code}  \u00b7  ${data.wilaya}  \u00b7  Zone ${data.zone}`;
+    content.replaceChildren();
+    const heading = document.createElement("div"); heading.className = "dialog-section-title";
+    const title = document.createElement("h3"); title.textContent = "Capteurs de la station";
+    const count = document.createElement("span"); count.textContent = `${number(data.capteurs.length)} CAPTEUR(S)`;
+    heading.append(title, count); content.append(heading);
+    if (!data.capteurs.length) { content.append(note("Aucun capteur rattach\u00e9.")); return; }
+    const wrap = document.createElement("div"); wrap.className = "table-wrap";
+    const table = document.createElement("table"), head = document.createElement("thead"), header = document.createElement("tr");
+    ["CODE", "TYPE", "\u00c9TAT", "MISE EN SERVICE", "RETRAIT"].forEach((label) => { const th = document.createElement("th"); th.textContent = label; header.append(th); });
+    head.append(header); table.append(head);
+    const body = document.createElement("tbody");
+    data.capteurs.forEach((capteur) => {
+      const tr = document.createElement("tr");
+      tr.append(cell(capteur.code), cell(sensorTypes[capteur.type] || capteur.type), cell(sensorStates[capteur.etat] || capteur.etat), cell(capteur.mise_en_service), cell(capteur.retrait));
+      body.append(tr);
+    });
+    table.append(body); wrap.append(table); content.append(wrap, note("Dates issues du r\u00e9f\u00e9rentiel ma\u00eetre. La date de retrait, si pr\u00e9sente, est inclusive."));
+  } catch (error) {
+    if (request !== state.stationRequest || !dialog.open) return;
+    content.replaceChildren(); message("#station-dialog-error", error.message);
+  }
+}
+$("#station-dialog").addEventListener("close", () => { state.stationRequest++; });
+$$("[data-close]").forEach((button) => button.addEventListener("click", () => document.getElementById(button.dataset.close).close()));
+
+function renderFilters(counts) {
+  const filters = $("#motif-filters"); filters.replaceChildren();
+  Object.entries(motifs).forEach(([key, label]) => {
+    const button = document.createElement("button"), name = document.createElement("span"), count = document.createElement("strong");
+    button.type = "button"; button.className = "motif-filter"; button.classList.toggle("selected", state.motif === key);
+    button.setAttribute("aria-pressed", String(state.motif === key));
+    name.textContent = label;
+    count.textContent = number(key === "tous" ? Object.values(counts).reduce((sum, n) => sum + n, 0) : (counts[key] || 0));
+    button.append(name, count);
+    button.addEventListener("click", () => { state.motif = key; state.offset = 0; loadIsolees(); });
+    filters.append(button);
+  });
+}
+
+async function loadIsolees() {
+  const request = ++state.isolationRequest;
+  const params = new URLSearchParams({motif: state.motif, offset: String(state.offset)});
+  message("#isolees-error", "");
+  $("#isolees-rows").replaceChildren();
+  $("#isolees-total").textContent = "CHARGEMENT";
+  $("#isolees-range").textContent = "Chargement\u2026";
+  $("#isolees-empty").hidden = true;
+  $("#isolees-prev").disabled = true; $("#isolees-next").disabled = true;
+  try {
+    const data = await get(`/api/isolees?${params}`);
+    if (request !== state.isolationRequest) return;
+    renderFilters(data.comptes);
+    $("#isolees-total").textContent = `${number(data.total)} MESURE(S)`;
+    $("#isolees-range").textContent = data.total && data.lignes.length ? `${number(data.offset + 1)}\u2013${number(data.offset + data.lignes.length)} sur ${number(data.total)}` : `0 sur ${number(data.total)}`;
+    $("#isolees-prev").disabled = data.offset === 0;
+    $("#isolees-next").disabled = data.offset + data.lignes.length >= data.total;
+    $("#isolees-empty").textContent = "Aucune mesure pour ce motif.";
+    $("#isolees-empty").hidden = data.lignes.length !== 0;
+    const rows = $("#isolees-rows");
+    data.lignes.forEach((item) => {
+      const tr = document.createElement("tr");
+      tr.append(cell(item.id_lot), cell(item.code_station_lot), cell(item.code_capteur_txt), cell(item.instant_txt), cell(motifs[item.motif] || item.motif));
+      const detail = document.createElement("td"), button = document.createElement("button");
+      button.type = "button"; button.className = "subtle-button"; button.textContent = "D\u00e9tail";
+      button.setAttribute("aria-label", `D\u00e9tail de la mesure isol\u00e9e ${item.id_rejet}`);
+      button.addEventListener("click", () => openIsolee(item)); detail.append(button); tr.append(detail); rows.append(tr);
+    });
+  } catch (error) {
+    if (request !== state.isolationRequest) return;
+    $("#motif-filters").replaceChildren();
+    $("#isolees-total").textContent = "INDISPONIBLE";
+    $("#isolees-range").textContent = "\u2014";
+    message("#isolees-error", error.message);
+  }
+}
+function openIsolee(item) {
+  $("#isolee-dialog-title").textContent = `Mesure #${item.id_rejet}`;
+  $("#isolee-dialog-subtitle").textContent = `Lot ${item.id_lot}  \u00b7  ${item.code_station_lot || "Station inconnue"}`;
+  $("#isolee-dialog-detail").textContent = `${motifs[item.motif] || item.motif} \u2014 ${item.detail_motif || "Aucun d\u00e9tail."}`;
+  $("#isolee-dialog-xml").textContent = item.mesure_xml;
+  $("#isolee-dialog").showModal();
+}
+$("#open-isolees").addEventListener("click", () => showView("isolees"));
+$("#isolees-prev").addEventListener("click", () => { state.offset = Math.max(0, state.offset - 20); loadIsolees(); });
+$("#isolees-next").addEventListener("click", () => { state.offset += 20; loadIsolees(); });
 
 function formatXml(xml) {
   let depth = 0;

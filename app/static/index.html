@@ -8,11 +8,14 @@
 </head>
 <body>
   <div class="app-shell">
+    <div class="windowbar"><div class="traffic-lights" aria-hidden="true"><i></i><i></i><i></i></div><div class="window-title">CABDD &mdash; R&eacute;seau environnemental</div><div class="window-spacer"></div></div>
+    <div class="app-content">
     <aside class="sidebar">
       <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><div><strong>CABDD</strong><small>R&Eacute;SEAU ENVIRONNEMENTAL</small></div></div>
       <div class="nav-label">ESPACE DE TRAVAIL</div>
       <nav aria-label="Navigation principale">
         <button class="nav-item active" data-view="network" aria-current="page"><span class="nav-icon">&#9673;</span> Vue du r&eacute;seau</button>
+        <button class="nav-item" data-view="isolees"><span class="nav-icon">&#9888;</span> Mesures isol&eacute;es</button>
         <button class="nav-item" data-view="bilan"><span class="nav-icon">&#9636;</span> Bilan journalier</button>
         <button class="nav-item" data-view="plans"><span class="nav-icon">&#9776;</span> Plans d'ex&eacute;cution</button>
       </nav>
@@ -30,7 +33,7 @@
           <div class="page-heading"><div><div class="eyebrow"><span></span> SUPERVISION DU R&Eacute;SEAU</div><h1 id="network-title">Vue d'ensemble</h1><p>Explorez l'architecture distribu&eacute;e et les donn&eacute;es de chaque site.</p></div><div class="heading-tag"><span class="pulse"></span> DONN&Eacute;ES POSTGRESQL</div></div>
           <div class="stats" aria-label="Indicateurs du r&eacute;seau">
             <article class="stat-card"><div class="stat-top"><span>Mesures stock&eacute;es</span><span class="stat-icon blue">&#9638;</span></div><strong id="k-valides">&mdash;</strong><small id="k-lot-note">Donn&eacute;es des deux zones</small></article>
-            <article class="stat-card"><div class="stat-top"><span>Mesures isol&eacute;es</span><span class="stat-icon amber">!</span></div><strong id="k-isolees">&mdash;</strong><small>Conserv&eacute;es au centre</small></article>
+            <button class="stat-card stat-link" id="open-isolees" type="button"><div class="stat-top"><span>Mesures isol&eacute;es</span><span class="stat-icon amber">!</span></div><strong id="k-isolees">&mdash;</strong><small>Consulter les motifs &rarr;</small></button>
             <article class="stat-card"><div class="stat-top"><span>Stations</span><span class="stat-icon teal">&#9672;</span></div><strong id="k-stations">&mdash;</strong><small>R&eacute;parties sur 2 zones</small></article>
             <article class="stat-card"><div class="stat-top"><span>Capteurs</span><span class="stat-icon violet">&#9678;</span></div><strong id="k-capteurs">&mdash;</strong><small>Dans le r&eacute;f&eacute;rentiel</small></article>
           </div>
@@ -52,9 +55,19 @@
           <div class="section-heading details-heading"><div><div class="eyebrow muted-label">SITE S&Eacute;LECTIONN&Eacute;</div><h2 id="detail-title">Centre</h2><p id="detail-subtitle">R&eacute;f&eacute;rentiel ma&icirc;tre et vue globale du r&eacute;seau.</p></div><span id="detail-badge" class="detail-badge">SITE PRINCIPAL</span></div>
           <div id="detail-content" class="detail-layout" aria-live="polite">
             <article class="detail-card"><div class="detail-card-title"><h3>Contenu du site</h3><span>EN DIRECT</span></div><div id="detail-metrics" class="metric-list"><p class="empty">Chargement des donn&eacute;es&hellip;</p></div></article>
-            <article class="detail-card"><div class="detail-card-title"><h3 id="station-title">Stations du r&eacute;seau</h3><span id="station-count">&mdash;</span></div><div class="table-wrap"><table><thead><tr><th>STATION</th><th>WILAYA</th><th>CAPTEURS</th><th>ZONE</th></tr></thead><tbody id="station-rows"></tbody></table><p id="station-empty" class="empty" hidden>Aucune station disponible.</p></div></article>
+            <article class="detail-card"><div class="detail-card-title"><h3 id="station-title">Stations du r&eacute;seau</h3><span id="station-count">&mdash;</span></div><p class="station-hint">Cliquez sur une station pour consulter ses capteurs.</p><div class="table-wrap"><table><thead><tr><th>STATION</th><th>WILAYA</th><th>CAPTEURS</th><th>ZONE</th></tr></thead><tbody id="station-rows"></tbody></table><p id="station-empty" class="empty" hidden>Aucune station disponible.</p></div></article>
           </div>
           <div class="page-footer">CABDD &middot; Merzouk Amine &amp; Megharba Samou <span>Variante A &nbsp;/&nbsp; PostgreSQL</span></div>
+        </section>
+
+        <section id="view-isolees" class="view" aria-labelledby="isolees-title">
+          <div class="page-heading"><div><div class="eyebrow"><span></span> QUALIT&Eacute; DES DONN&Eacute;ES</div><h1 id="isolees-title">Mesures isol&eacute;es</h1><p>Mesures rejet&eacute;es &agrave; l'ingestion et conserv&eacute;es dans le centre.</p></div></div>
+          <div id="isolees-error" class="alert error" role="alert" hidden></div>
+          <div class="tool-card isolation-card"><div class="tool-heading"><h2>R&eacute;partition par motif</h2><p>Choisissez un motif pour filtrer les mesures.</p></div><div id="motif-filters" class="motif-filters" aria-label="Filtrer par motif"></div></div>
+          <article class="detail-card"><div class="detail-card-title"><div><h3>Liste des mesures</h3><p class="list-hint">D&eacute;tails et XML d'origine disponibles pour chaque ligne.</p></div><span id="isolees-total">&mdash;</span></div>
+            <div class="table-wrap"><table class="isolees-table"><thead><tr><th>LOT</th><th>STATION</th><th>CAPTEUR</th><th>INSTANT RE&Ccedil;U</th><th>MOTIF</th><th></th></tr></thead><tbody id="isolees-rows"></tbody></table></div>
+            <p id="isolees-empty" class="empty" hidden></p><div class="pagination"><span id="isolees-range">&mdash;</span><div><button id="isolees-prev" class="subtle-button" disabled>&larr; Pr&eacute;c&eacute;dent</button><button id="isolees-next" class="subtle-button" disabled>Suivant &rarr;</button></div></div>
+          </article>
         </section>
 
         <section id="view-bilan" class="view" aria-labelledby="bilan-title">
@@ -70,7 +83,10 @@
         </section>
       </main>
     </div>
+    </div>
   </div>
+  <dialog id="station-dialog" aria-labelledby="station-dialog-title"><div class="dialog-header"><div><span class="dialog-eyebrow">R&Eacute;F&Eacute;RENTIEL CENTRE</span><h2 id="station-dialog-title">Station</h2><p id="station-dialog-subtitle"></p></div><button class="dialog-close" data-close="station-dialog" aria-label="Fermer">&times;</button></div><div id="station-dialog-error" class="alert error" role="alert" hidden></div><div id="station-dialog-content" class="dialog-content"><p class="empty">Chargement&hellip;</p></div></dialog>
+  <dialog id="isolee-dialog" aria-labelledby="isolee-dialog-title"><div class="dialog-header"><div><span class="dialog-eyebrow">MESURE ISOL&Eacute;E</span><h2 id="isolee-dialog-title">D&eacute;tail</h2><p id="isolee-dialog-subtitle"></p></div><button class="dialog-close" data-close="isolee-dialog" aria-label="Fermer">&times;</button></div><div class="dialog-content"><h3>Motif et explication</h3><p id="isolee-dialog-detail" class="dialog-detail"></p><h3>Mesure XML d'origine</h3><pre id="isolee-dialog-xml" class="code-block"></pre></div></dialog>
   <script src="/app.js" defer></script>
 </body>
 </html>
