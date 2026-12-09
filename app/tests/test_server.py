@@ -50,6 +50,32 @@ class DateValidationTests(unittest.TestCase):
                 server.query("SELECT 1")
 
 
+class NewEndpointValidationTests(unittest.TestCase):
+    def test_station_code_is_hex_encoded_in_sql(self):
+        code = "a' OR '1"
+        with patch.object(server, "json_query", return_value=None) as query:
+            server.api_station({"code": [code]})
+            sql = query.call_args.args[0]
+            self.assertNotIn(code, sql)
+            self.assertIn(code.encode("utf-8").hex(), sql)
+
+    def test_invalid_station_or_filter_never_calls_database(self):
+        cases = (
+            (server.api_station, {}),
+            (server.api_station, {"code": ["X" * 11]}),
+            (server.api_station, {"code": ["a", "b"]}),
+            (server.api_isolees, {"motif": ["doublon' OR true --"]}),
+            (server.api_isolees, {"offset": ["-1"]}),
+            (server.api_isolees, {"offset": ["0; SELECT 1"]}),
+            (server.api_isolees, {"motif": ["tous", "doublon"]}),
+        )
+        for function, params in cases:
+            with self.subTest(params=params), patch.object(server, "json_query") as query:
+                with self.assertRaises(server.InputError):
+                    function(params)
+                query.assert_not_called()
+
+
 @unittest.skipUnless(os.environ.get("CABDD_TEST_BASE_URL"), "Set CABDD_TEST_BASE_URL to run HTTP integration tests")
 class HttpIntegrationTests(unittest.TestCase):
     def get_json(self, path):
@@ -79,6 +105,43 @@ class HttpIntegrationTests(unittest.TestCase):
             with self.subTest(debut=debut), self.assertRaises(urllib.error.HTTPError) as caught:
                 self.get_json("/api/bilan?" + params)
             self.assertEqual(caught.exception.code, 400)
+
+    def test_station_sensors_match_centre_reference(self):
+        stations = self.get_json("/api/stations")
+        self.assertGreater(len(stations), 0)
+        station = stations[0]
+        details = self.get_json("/api/station?" + urllib.parse.urlencode({"code": station["code"]}))
+        self.assertEqual(details["code"], station["code"])
+        self.assertEqual(details["zone"], station["zone"])
+        self.assertEqual(len(details["capteurs"]), station["capteurs"])
+        self.assertTrue(all(sensor["code"] and sensor["type"] for sensor in details["capteurs"]))
+
+    def test_isolation_counts_filter_and_pagination(self):
+        first = self.get_json("/api/isolees?motif=tous&offset=0")
+        kpi = self.get_json("/api/kpi")
+        self.assertEqual(first["total"], kpi["isolees"])
+        self.assertEqual(sum(first["comptes"].values()), first["total"])
+        self.assertLessEqual(len(first["lignes"]), first["limite"])
+        if first["total"] > first["limite"]:
+            second = self.get_json("/api/isolees?motif=tous&offset=20")
+            self.assertTrue({row["id_rejet"] for row in first["lignes"]}.isdisjoint(
+                {row["id_rejet"] for row in second["lignes"]}))
+        for motif, count in first["comptes"].items():
+            filtered = self.get_json("/api/isolees?" + urllib.parse.urlencode({"motif": motif, "offset": 0}))
+            self.assertEqual(filtered["total"], count)
+            self.assertTrue(all(row["motif"] == motif and row["mesure_xml"] for row in filtered["lignes"]))
+        empty = self.get_json("/api/isolees?motif=tous&offset=999999")
+        self.assertEqual(empty["lignes"], [])
+
+    def test_station_not_found_and_invalid_parameters(self):
+        for path, status in (("/api/station?code=NO-STATION", 404),
+                             ("/api/station?code=", 400),
+                             ("/api/isolees?motif=bad", 400),
+                             ("/api/isolees?offset=-1", 400),
+                             ("/api/isolees?motif=tous&motif=doublon", 400)):
+            with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as caught:
+                self.get_json(path)
+            self.assertEqual(caught.exception.code, status)
 
     def test_zone_plan_is_explicit_and_local_plan_exists(self):
         plans = self.get_json("/api/explain")

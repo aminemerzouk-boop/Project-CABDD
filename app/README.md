@@ -2,9 +2,14 @@
 
 Cette interface consulte les données réelles du projet. La vue principale montre
 le centre et les deux zones : cliquer sur un site affiche ses indicateurs et ses
-stations. Le centre consulte les mesures par les vues globales ; les mesures
-sont stockées dans les zones. Le nombre de mesures stockées peut comprendre des
+stations. Cliquez sur le nom d’une station pour afficher ses capteurs, leur état
+et leurs dates de service depuis le référentiel du centre. Le centre consulte les
+mesures par les vues globales ; les mesures sont stockées dans les zones. Le nombre de mesures stockées peut comprendre des
 mesures hors lots, indiquées séparément sous l'indicateur.
+
+L’écran « Mesures isolées » présente les totaux par motif, un filtre, une liste
+paginée et le détail avec le XML d’origine. Ces informations sont lues dans
+`mesure_isolee` au centre, sans modification des données.
 
 Les autres écrans permettent de générer et télécharger le bilan XML, puis de
 comparer trois plans : vue globale, accès FDW explicite à la zone 1 et plan local
@@ -30,7 +35,7 @@ filtre qui ne renvoie des lignes que pour la zone 1.
 
 3. Garder ce terminal ouvert et visiter **http://127.0.0.1:8000** dans le
    navigateur. Pour arrêter le serveur : `Ctrl+C` dans le terminal.
-4. Vérifier l'indicateur de connexion, cliquer sur les trois sites, puis tester
+4. Vérifier l'indicateur de connexion, cliquer sur les trois sites et une station, vérifier les mesures isolées, puis tester
    un bilan et les plans avant la démonstration. En cas d'erreur, vérifier le
    service PostgreSQL, les identifiants et les bases, puis cliquer sur actualiser.
 
