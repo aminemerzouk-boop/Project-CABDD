@@ -37,7 +37,7 @@ du plan, notamment des boucles et des étapes effectivement exécutées.
    python app/server.py
    ```
 
-3. Garder ce terminal ouvert et visiter **http://127.0.0.1:8000** dans le
+3. Garder ce terminal ouvert et visiter **http://127.0.0.1:8080** dans le
    navigateur. Pour arrêter le serveur : `Ctrl+C` dans le terminal.
 4. Vérifier l'indicateur de connexion, cliquer sur les trois sites et une station, vérifier les mesures isolées, puis tester
    un bilan et les plans avant la démonstration. En cas d'erreur, vérifier le
@@ -51,7 +51,7 @@ nécessaire pour lancer l'interface.
 ## Configuration et sécurité
 
 Variables : `PSQL` (commande ou chemin de `psql`), `PGHOST` (127.0.0.1),
-`PGPORT` (5432), `PGUSER` (postgres), `PGPASSWORD` (postgres), `PORT` (8000)
+`PGPORT` (5432), `PGUSER` (postgres), `PGPASSWORD` (postgres), `PORT` (8080)
 et `BIND_HOST` (127.0.0.1). Les données sont relues au démarrage et au clic sur
 le bouton d'actualisation ; le bilan et les plans sont calculés à la demande.
 Les dates du bilan sont inclusives et la période maximale est de 367 jours inclus.
@@ -68,7 +68,7 @@ Depuis la racine du dépôt :
 ```powershell
 python -m unittest discover -s app/tests -v
 # Pour inclure les tests HTTP, lancer d'abord le serveur dans un autre terminal :
-$env:CABDD_TEST_BASE_URL = 'http://127.0.0.1:8000'
+$env:CABDD_TEST_BASE_URL = 'http://127.0.0.1:8080'
 python -m unittest discover -s app/tests -v
 ```
 

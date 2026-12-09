@@ -82,7 +82,7 @@ Sur une instance PostgreSQL vierge (depuis la racine du dépôt, après dépôt 
 ### Interface de démonstration
 
 Après le chargement des bases, lancez `python app/server.py` et ouvrez
-`http://127.0.0.1:8000`. Les étapes Windows, la configuration et les tests de
+`http://127.0.0.1:8080`. Les étapes Windows, la configuration et les tests de
 l’interface sont détaillés dans [`app/README.md`](app/README.md). Le lancement
 de l’interface ne reconstruit pas les bases.
 
