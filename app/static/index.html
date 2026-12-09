@@ -1,105 +1,76 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fr">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CABDD — Tableau de bord</title>
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CABDD | R&eacute;seau environnemental</title>
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div class="window">
-  <header class="titlebar">
-    <div class="lights"><span class="l red"></span><span class="l yellow"></span><span class="l green"></span></div>
-    <div class="seg" id="seg">
-      <button class="on" data-view="general">Général</button>
-      <button data-view="zones">Zones</button>
-      <button data-view="bilan">Bilan</button>
-      <button data-view="tests">Tests</button>
-    </div>
-    <div class="title">CABDD</div>
-  </header>
-
-  <div class="body">
+  <div class="app-shell">
     <aside class="sidebar">
-      <nav id="nav">
-        <a class="on" data-view="general">Vue d'ensemble</a>
-        <a data-view="zones">Zones 1 &amp; 2</a>
-        <a data-view="bilan">Bilan XML</a>
-        <a data-view="tests">Tests &amp; EXPLAIN</a>
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><div><strong>CABDD</strong><small>R&Eacute;SEAU ENVIRONNEMENTAL</small></div></div>
+      <div class="nav-label">ESPACE DE TRAVAIL</div>
+      <nav aria-label="Navigation principale">
+        <button class="nav-item active" data-view="network" aria-current="page"><span class="nav-icon">&#9673;</span> Vue du r&eacute;seau</button>
+        <button class="nav-item" data-view="bilan"><span class="nav-icon">&#9636;</span> Bilan journalier</button>
+        <button class="nav-item" data-view="plans"><span class="nav-icon">&#9776;</span> Plans d'ex&eacute;cution</button>
       </nav>
-      <div class="search">Rechercher…</div>
+      <div class="sidebar-bottom"><span class="sidebar-dot"></span><div><strong>Variante A</strong><small>Projet CABDD &middot; 2026</small></div></div>
     </aside>
 
-    <main class="content">
-      <!-- VUE GÉNÉRALE -->
-      <section id="view-general" class="view on">
-        <h1>Vue d'ensemble</h1>
-        <p class="sub">Réseau de capteurs — Variante A · 2026</p>
-        <div class="kpis">
-          <div class="card kpi"><span class="klabel">Mesures valides</span><span class="kval" id="k-valides">…</span></div>
-          <div class="card kpi"><span class="klabel">Mesures isolées</span><span class="kval warn" id="k-isolees">…</span></div>
-          <div class="card kpi"><span class="klabel">Stations · Capteurs</span><span class="kval" id="k-stations">…</span></div>
-        </div>
-        <div class="row">
-          <div class="card">
-            <h2>Répartition par zone</h2>
-            <div class="donut-wrap">
-              <svg id="donut" viewBox="0 0 120 120" width="150" height="150"></svg>
-              <div class="legend">
-                <div><i class="dot z1"></i>Zone 1 · Béjaïa, Jijel <b id="lz1"></b></div>
-                <div><i class="dot z2"></i>Zone 2 · Sétif, BBA <b id="lz2"></b></div>
-                <div class="muted">IDs impairs / pairs — unicité réseau</div>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="breadcrumb">CABDD <span>/</span> <strong id="breadcrumb">Vue du r&eacute;seau</strong></div>
+        <div class="top-actions"><div id="connection" class="connection pending" role="status"><span></span><b>Connexion en cours</b></div><button id="refresh" class="refresh" title="Actualiser les donn&eacute;es" aria-label="Actualiser les donn&eacute;es">&#8635;</button></div>
+      </header>
+      <main>
+        <div id="app-error" class="alert error" role="alert" hidden></div>
+        <section id="view-network" class="view active" aria-labelledby="network-title">
+          <div class="page-heading"><div><div class="eyebrow"><span></span> SUPERVISION DU R&Eacute;SEAU</div><h1 id="network-title">Vue d'ensemble</h1><p>Explorez l'architecture distribu&eacute;e et les donn&eacute;es de chaque site.</p></div><div class="heading-tag"><span class="pulse"></span> DONN&Eacute;ES POSTGRESQL</div></div>
+          <div class="stats" aria-label="Indicateurs du r&eacute;seau">
+            <article class="stat-card"><div class="stat-top"><span>Mesures stock&eacute;es</span><span class="stat-icon blue">&#9638;</span></div><strong id="k-valides">&mdash;</strong><small id="k-lot-note">Donn&eacute;es des deux zones</small></article>
+            <article class="stat-card"><div class="stat-top"><span>Mesures isol&eacute;es</span><span class="stat-icon amber">!</span></div><strong id="k-isolees">&mdash;</strong><small>Conserv&eacute;es au centre</small></article>
+            <article class="stat-card"><div class="stat-top"><span>Stations</span><span class="stat-icon teal">&#9672;</span></div><strong id="k-stations">&mdash;</strong><small>R&eacute;parties sur 2 zones</small></article>
+            <article class="stat-card"><div class="stat-top"><span>Capteurs</span><span class="stat-icon violet">&#9678;</span></div><strong id="k-capteurs">&mdash;</strong><small>Dans le r&eacute;f&eacute;rentiel</small></article>
+          </div>
+
+          <div class="section-heading"><div><div class="eyebrow muted-label">ARCHITECTURE DISTRIBU&Eacute;E</div><h2>Un r&eacute;seau, trois sites</h2><p>Cliquez sur un site pour explorer son contenu.</p></div><span class="live-tag"><i></i> DONN&Eacute;ES R&Eacute;ELLES</span></div>
+          <div class="network-card">
+            <div class="network-header"><div><strong>Topologie du r&eacute;seau</strong><span>Centre &amp; zones de stockage</span></div><span class="network-hint">S&Eacute;LECTIONNER UN SITE <b>&#8595;</b></span></div>
+            <div class="topology">
+              <div class="topology-lines" aria-hidden="true"><div class="vertical"></div><div class="horizontal"></div><div class="branch left"></div><div class="branch right"></div></div>
+              <button class="node centre selected" data-site="centre" aria-pressed="true"><span class="node-icon centre-icon">&#9673;</span><span class="node-body"><small>SITE PRINCIPAL</small><strong>Centre</strong><span>R&eacute;f&eacute;rentiel &amp; vues globales</span></span><span class="node-arrow">&#8599;</span></button>
+              <div class="zone-nodes">
+                <button class="node zone-one" data-site="zone1" aria-pressed="false"><span class="node-icon zone1-icon">01</span><span class="node-body"><small>ZONE DE STOCKAGE</small><strong>Zone 1</strong><span>B&eacute;ja&iuml;a &middot; Jijel</span><em id="node-zone1">&mdash; mesures</em></span><span class="node-arrow">&#8599;</span></button>
+                <button class="node zone-two" data-site="zone2" aria-pressed="false"><span class="node-icon zone2-icon">02</span><span class="node-body"><small>ZONE DE STOCKAGE</small><strong>Zone 2</strong><span>S&eacute;tif &middot; Bordj Bou Arr&eacute;ridj</span><em id="node-zone2">&mdash; mesures</em></span><span class="node-arrow">&#8599;</span></button>
               </div>
             </div>
+            <div class="network-footer"><span><i class="legend-dot central-dot"></i> Centre de coordination</span><span><i class="legend-dot zone-dot"></i> Stockage r&eacute;parti</span><span class="footer-note">Liaisons via postgres_fdw</span></div>
           </div>
-          <div class="card">
-            <h2>Stations</h2>
-            <ul id="stations" class="stations"></ul>
+
+          <div class="section-heading details-heading"><div><div class="eyebrow muted-label">SITE S&Eacute;LECTIONN&Eacute;</div><h2 id="detail-title">Centre</h2><p id="detail-subtitle">R&eacute;f&eacute;rentiel ma&icirc;tre et vue globale du r&eacute;seau.</p></div><span id="detail-badge" class="detail-badge">SITE PRINCIPAL</span></div>
+          <div id="detail-content" class="detail-layout" aria-live="polite">
+            <article class="detail-card"><div class="detail-card-title"><h3>Contenu du site</h3><span>EN DIRECT</span></div><div id="detail-metrics" class="metric-list"><p class="empty">Chargement des donn&eacute;es&hellip;</p></div></article>
+            <article class="detail-card"><div class="detail-card-title"><h3 id="station-title">Stations du r&eacute;seau</h3><span id="station-count">&mdash;</span></div><div class="table-wrap"><table><thead><tr><th>STATION</th><th>WILAYA</th><th>CAPTEURS</th><th>ZONE</th></tr></thead><tbody id="station-rows"></tbody></table><p id="station-empty" class="empty" hidden>Aucune station disponible.</p></div></article>
           </div>
-        </div>
-      </section>
+          <div class="page-footer">CABDD &middot; Merzouk Amine &amp; Megharba Samou <span>Variante A &nbsp;/&nbsp; PostgreSQL</span></div>
+        </section>
 
-      <!-- VUE ZONES -->
-      <section id="view-zones" class="view">
-        <h1>Zones 1 &amp; 2</h1>
-        <p class="sub">Mesures réellement stockées dans chaque zone (tables partitionnées par mois)</p>
-        <div class="kpis">
-          <div class="card kpi"><span class="klabel">Zone 1 (impairs)</span><span class="kval z1c" id="zone1">…</span></div>
-          <div class="card kpi"><span class="klabel">Zone 2 (pairs)</span><span class="kval z2c" id="zone2">…</span></div>
-          <div class="card kpi"><span class="klabel">Total via centre</span><span class="kval" id="ztotal">…</span></div>
-        </div>
-        <div class="card"><h2>Insertion transparente</h2>
-        <p class="muted">Un INSERT depuis le centre est routé vers la bonne zone (INSTEAD OF INSERT, script 09).
-        Teste : <code>INSERT INTO mesure_temperature (code_capteur, instant_mesure, temperature) VALUES ('BJ-01-T1', now(), 20.0);</code></p></div>
-      </section>
+        <section id="view-bilan" class="view" aria-labelledby="bilan-title">
+          <div class="page-heading"><div><div class="eyebrow"><span></span> RAPPORT SQL / XML</div><h1 id="bilan-title">Bilan journalier</h1><p>G&eacute;n&eacute;rez le rapport XML depuis la vue globale du centre.</p></div></div>
+          <div class="tool-card"><div class="tool-heading"><h2>P&eacute;riode du rapport</h2><p>Les dates de d&eacute;but et de fin sont incluses.</p></div><form id="bilan-form" class="form-row"><label>DU <input type="date" id="b-debut" value="2026-02-01" required></label><label>AU <input type="date" id="b-fin" value="2026-02-02" required></label><button id="b-go" class="primary" type="submit">G&eacute;n&eacute;rer le bilan <span>&#8594;</span></button></form><div id="bilan-error" class="alert error" role="alert" hidden></div></div>
+          <div class="bilan-grid"><article class="detail-card"><div class="detail-card-title"><h3>R&eacute;sum&eacute; du bilan</h3><span>R&Eacute;SULTATS</span></div><div id="bilan-resume" class="empty">Choisissez une p&eacute;riode et g&eacute;n&eacute;rez le bilan.</div></article><article class="detail-card code-card"><div class="detail-card-title"><h3>Document XML</h3><button id="download-xml" class="subtle-button" disabled>T&eacute;l&eacute;charger</button></div><pre id="bilan-xml" class="code-block">Le rapport appara&icirc;tra ici.</pre></article></div>
+        </section>
 
-      <!-- VUE BILAN -->
-      <section id="view-bilan" class="view">
-        <h1>Bilan journalier XML</h1>
-        <p class="sub"><code>generer_bilan_journalier_xml(debut, fin)</code> exécuté depuis le centre (z1 ∪ z2)</p>
-        <div class="bilan-bar">
-          <label>Début <input type="date" id="b-debut" value="2026-02-01"></label>
-          <label>Fin <input type="date" id="b-fin" value="2026-02-02"></label>
-          <button id="b-go" class="btn primary">Générer</button>
-        </div>
-        <div class="row">
-          <div class="card"><h2>Résumé</h2><div id="bilan-resume" class="muted">—</div></div>
-          <div class="card dark"><h2>XML</h2><pre id="bilan-xml" class="xml">…</pre></div>
-        </div>
-      </section>
-
-      <!-- VUE TESTS -->
-      <section id="view-tests" class="view">
-        <h1>Tests &amp; plans d'exécution</h1>
-        <p class="sub">Tâche 10 — pruning mensuel et résilience</p>
-        <div class="row">
-          <div class="card"><h2>EXPLAIN ANALYZE — février 2026 (centre)</h2><pre id="ex1" class="xml">…</pre></div>
-          <div class="card"><h2>EXPLAIN — requête zone 1 seule</h2><pre id="ex2" class="xml">…</pre></div>
-        </div>
-      </section>
-    </main>
+        <section id="view-plans" class="view" aria-labelledby="plans-title">
+          <div class="page-heading"><div><div class="eyebrow"><span></span> OBSERVABILIT&Eacute;</div><h1 id="plans-title">Plans d'ex&eacute;cution</h1><p>Comparez la vue globale, l'acc&egrave;s explicite &agrave; la zone 1 et sa partition locale.</p></div></div>
+          <div class="tool-card plan-intro"><div><h2>Analyse cibl&eacute;e &middot; f&eacute;vrier 2026</h2><p>Capteurs BJ-% et mesures hydro. La vue globale peut consulter les deux zones ; seul l'acc&egrave;s explicite cible la zone 1.</p></div><button id="run-plans" class="primary">Ex&eacute;cuter les plans <span>&#8594;</span></button></div>
+          <div id="plans-error" class="alert error" role="alert" hidden></div><div class="plan-grid"><article class="detail-card code-card"><div class="detail-card-title"><h3>Vue globale &middot; centre</h3><span>DEUX ZONES POSSIBLES</span></div><pre id="plan-global" class="code-block">Ex&eacute;cutez les plans pour voir le r&eacute;sultat.</pre></article><article class="detail-card code-card"><div class="detail-card-title"><h3>Zone 1 &middot; acc&egrave;s explicite</h3><span>FDW</span></div><pre id="plan-zone1" class="code-block">En attente.</pre></article><article class="detail-card code-card wide"><div class="detail-card-title"><h3>Zone 1 &middot; plan local</h3><span>PARTITIONS MENSUELLES</span></div><pre id="plan-local" class="code-block">En attente.</pre></article></div>
+        </section>
+      </main>
+    </div>
   </div>
-</div>
-<script src="app.js"></script>
+  <script src="/app.js" defer></script>
 </body>
 </html>

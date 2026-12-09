@@ -1,164 +1,190 @@
 #!/usr/bin/env python3
-"""
-CABDD — Tableau de bord web (Variante A)
-Petit serveur stdlib qui sert l'interface statique et une API JSON
-alimentée par PostgreSQL via le client `psql` (aucun driver requis).
-
-Lancement :  python app/server.py            (port 8000)
-Variables d'env : PORT, PGHOST, PGPORT, PGUSER, PGPASSWORD, PSQL
-"""
+"""Serve the CABDD dashboard and read-only PostgreSQL endpoints."""
 import json
 import os
+import re
 import subprocess
-import urllib.parse
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
-
 PSQL = os.environ.get("PSQL", "psql")
 PGHOST = os.environ.get("PGHOST", "127.0.0.1")
 PGPORT = os.environ.get("PGPORT", "5432")
 PGUSER = os.environ.get("PGUSER", "postgres")
 PGPASSWORD = os.environ.get("PGPASSWORD", "postgres")
 PORT = int(os.environ.get("PORT", "8000"))
+BIND_HOST = os.environ.get("BIND_HOST", "127.0.0.1")
 
 
-def query(sql: str, db: str = "centre"):
-    """Exécute une requête en TSV (un séparateur \x1f) et renvoie les lignes."""
-    env = dict(os.environ, PGPASSWORD=PGPASSWORD, PGCLIENTENCODING="UTF8")
-    proc = subprocess.run(
-        [PSQL, "-h", PGHOST, "-p", PGPORT, "-U", PGUSER, "-d", db,
-         "-t", "-A", "-F", "\x1f", "-v", "ON_ERROR_STOP=1", "-c", sql],
-        capture_output=True, text=True, env=env, timeout=60)
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or "erreur psql")
-    rows = []
-    for line in proc.stdout.splitlines():
-        if line.strip():
-            rows.append(line.split("\x1f"))
-    return rows
+class DatabaseError(Exception):
+    pass
 
 
-def query_one(sql: str, db: str = "centre"):
-    rows = query(sql, db)
-    return rows[0][0] if rows and rows[0] else ""
+class InputError(Exception):
+    pass
+
+
+def query(sql, db="centre"):
+    env = dict(os.environ, PGPASSWORD=PGPASSWORD, PGCLIENTENCODING="UTF8", PGCONNECT_TIMEOUT="5")
+    try:
+        proc = subprocess.run(
+            [PSQL, "-X", "-h", PGHOST, "-p", PGPORT, "-U", PGUSER, "-d", db,
+             "-t", "-A", "-v", "ON_ERROR_STOP=1", "-c", sql],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=60,
+        )
+    except FileNotFoundError as exc:
+        raise DatabaseError("Client psql introuvable. V\u00e9rifiez le PATH ou la variable PSQL.") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise DatabaseError("La requ\u00eate a expir\u00e9. V\u00e9rifiez PostgreSQL et les zones.") from exc
+    except OSError as exc:
+        raise DatabaseError("Impossible de lancer le client psql.") from exc
+    if proc.returncode:
+        raise DatabaseError("Requ\u00eate PostgreSQL impossible. V\u00e9rifiez la connexion et les scripts 01 \u00e0 09.")
+    return proc.stdout.strip()
+
+
+def json_query(sql, db="centre"):
+    return json.loads(query(sql, db))
 
 
 def api_kpi():
-    return {
-        "valides": sum(int(query_one(t)) for t in (
-            "SELECT count(*) FROM mesure_temperature",
-            "SELECT count(*) FROM mesure_air",
-            "SELECT count(*) FROM mesure_hydro")),
-        "isolees": int(query_one("SELECT count(*) FROM mesure_isolee")),
-        "stations": int(query_one("SELECT count(*) FROM station")),
-        "capteurs": int(query_one("SELECT count(*) FROM capteur")),
-        "lots": int(query_one("SELECT count(*) FROM lot_brut")),
-    }
+    return json_query("""
+        SELECT json_build_object(
+          'valides', (SELECT count(*) FROM mesure),
+          'valides_lots', (SELECT count(*) FROM mesure WHERE id_lot IS NOT NULL),
+          'isolees', (SELECT count(*) FROM mesure_isolee),
+          'stations', (SELECT count(*) FROM station),
+          'capteurs', (SELECT count(*) FROM capteur),
+          'lots', (SELECT count(*) FROM lot_brut))::text
+    """)
 
 
 def api_zones():
-    rows = query("""
-        SELECT 'zone 1', count(*) FROM z1_mes.mesure_temperature
-        UNION ALL SELECT 'zone 2', count(*) FROM z2_mes.mesure_temperature
-        UNION ALL SELECT 'zone 1 air', count(*) FROM z1_mes.mesure_air
-        UNION ALL SELECT 'zone 2 air', count(*) FROM z2_mes.mesure_air
-        UNION ALL SELECT 'zone 1 hydro', count(*) FROM z1_mes.mesure_hydro
-        UNION ALL SELECT 'zone 2 hydro', count(*) FROM z2_mes.mesure_hydro""")
-    z = {"zone1": 0, "zone2": 0}
-    for label, n in rows:
-        key = "zone1" if "zone 1" in label else "zone2"
-        z[key] += int(n)
-    z["total"] = z["zone1"] + z["zone2"]
-    return z
+    return json_query("""
+        WITH totaux AS (
+          SELECT 1 AS zone, 'temperature' AS type, count(*) AS n FROM z1_mes.mesure_temperature
+          UNION ALL SELECT 1, 'air', count(*) FROM z1_mes.mesure_air
+          UNION ALL SELECT 1, 'hydro', count(*) FROM z1_mes.mesure_hydro
+          UNION ALL SELECT 2, 'temperature', count(*) FROM z2_mes.mesure_temperature
+          UNION ALL SELECT 2, 'air', count(*) FROM z2_mes.mesure_air
+          UNION ALL SELECT 2, 'hydro', count(*) FROM z2_mes.mesure_hydro
+        ), zones AS (
+          SELECT zone, sum(n) AS total, json_object_agg(type, n) AS types
+          FROM totaux GROUP BY zone
+        )
+        SELECT json_object_agg('zone' || zone, json_build_object('total', total, 'types', types))::text FROM zones
+    """)
 
 
 def api_stations():
-    return [
-        {"code": r[0], "nom": r[1], "wilaya": r[2], "zone": int(r[3])}
-        for r in query("SELECT code_station, nom, wilaya, zone FROM station ORDER BY zone, code_station")
-    ]
+    return json_query("""
+        SELECT coalesce(json_agg(json_build_object(
+          'code', s.code_station, 'nom', s.nom, 'wilaya', s.wilaya,
+          'zone', s.zone, 'capteurs', s.capteurs) ORDER BY s.zone, s.code_station), '[]'::json)::text
+        FROM (
+          SELECT st.code_station, st.nom, st.wilaya, st.zone, count(c.code_capteur) AS capteurs
+          FROM station st LEFT JOIN capteur c ON c.code_station = st.code_station
+          GROUP BY st.code_station, st.nom, st.wilaya, st.zone
+        ) s
+    """)
 
 
-def api_bilan(debut, fin):
-    xml = query_one(
-        "SELECT generer_bilan_journalier_xml(DATE '%s', DATE '%s')::text" % (debut, fin))
-    return {"debut": debut, "fin": fin, "xml": xml}
+def parse_bilan_dates(params):
+    values = []
+    for name in ("debut", "fin"):
+        value = params.get(name, [""])
+        if len(value) != 1 or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value[0]):
+            raise InputError("Indiquez deux dates valides au format AAAA-MM-JJ.")
+        try:
+            values.append(date.fromisoformat(value[0]))
+        except ValueError as exc:
+            raise InputError("Indiquez deux dates valides au format AAAA-MM-JJ.") from exc
+    if values[0] > values[1]:
+        raise InputError("La date de d\u00e9but doit pr\u00e9c\u00e9der ou \u00eatre \u00e9gale \u00e0 la date de fin.")
+    if (values[1] - values[0]).days > 366:
+        raise InputError("La p\u00e9riode ne doit pas d\u00e9passer 367 jours inclus.")
+    return [d.isoformat() for d in values]
+
+
+def api_bilan(params):
+    debut, fin = parse_bilan_dates(params)
+    # Only canonical ISO dates, parsed by datetime, reach this SQL statement.
+    return json_query(
+        "SELECT json_build_object('debut', DATE '%s', 'fin', DATE '%s', 'xml', "
+        "generer_bilan_journalier_xml(DATE '%s', DATE '%s')::text)::text"
+        % (debut, fin, debut, fin)
+    )
 
 
 def api_explain():
-    plan = query(
-        "EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) FROM mesure_hydro "
-        "WHERE instant_mesure >= '2026-02-01' AND instant_mesure < '2026-03-01'")
-    return {"plan": "\n".join(r[0] for r in plan)}
-
-
-def api_explain_zone1():
-    plan = query(
-        "EXPLAIN (ANALYZE) SELECT count(*) FROM v_mesure_plat v JOIN station s USING (code_station) "
-        "WHERE s.zone = 1 AND v.jour BETWEEN '2026-02-01' AND '2026-02-28'")
-    return {"plan": "\n".join(r[0] for r in plan)}
+    period = " WHERE code_capteur LIKE 'BJ-%' AND instant_mesure >= DATE '2026-02-01' AND instant_mesure < DATE '2026-03-01'"
+    explain = "EXPLAIN (ANALYZE, VERBOSE, BUFFERS) SELECT count(*) FROM "
+    return {
+        "global": query(explain + "mesure_hydro" + period),
+        "zone1": query(explain + "z1_mes.mesure_hydro" + period),
+        "local": query(explain + "mesure_hydro" + period, "zone1"),
+    }
 
 
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-                 ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml",
-                 ".png": "image/png", ".ico": "image/x-icon"}
+                 ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml"}
 
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *a):  # silencieux
+    def log_message(self, *args):
         pass
 
     def _json(self, obj, code=200):
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(obj, ensure_ascii=True).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
 
     def _static(self, path):
-        if path in ("/", ""):
-            path = "/index.html"
-        f = (STATIC / path.lstrip("/")).resolve()
-        if not str(f).startswith(str(STATIC)) or not f.is_file():
+        name = {"/": "index.html", "/index.html": "index.html", "/style.css": "style.css", "/app.js": "app.js"}.get(path)
+        if not name:
             self.send_error(404)
             return
+        f = STATIC / name
         body = f.read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", CONTENT_TYPES.get(f.suffix, "application/octet-stream"))
+        self.send_header("Content-Type", CONTENT_TYPES[f.suffix])
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self):
-        u = urllib.parse.urlparse(self.path)
-        q = urllib.parse.parse_qs(u.query)
+        url = urlparse(self.path)
         try:
-            if u.path == "/api/kpi":
+            if url.path == "/api/kpi":
                 self._json(api_kpi())
-            elif u.path == "/api/zones":
+            elif url.path == "/api/zones":
                 self._json(api_zones())
-            elif u.path == "/api/stations":
+            elif url.path == "/api/stations":
                 self._json(api_stations())
-            elif u.path == "/api/bilan":
-                debut = q.get("debut", ["2026-02-01"])[0]
-                fin = q.get("fin", ["2026-02-07"])[0]
-                self._json(api_bilan(debut, fin))
-            elif u.path == "/api/explain":
+            elif url.path == "/api/bilan":
+                self._json(api_bilan(parse_qs(url.query, keep_blank_values=True)))
+            elif url.path == "/api/explain":
                 self._json(api_explain())
-            elif u.path == "/api/explain_zone1":
-                self._json(api_explain_zone1())
-            elif u.path.startswith("/api/"):
-                self._json({"error": "endpoint inconnu"}, 404)
+            elif url.path.startswith("/api/"):
+                self._json({"error": "Endpoint inconnu."}, 404)
             else:
-                self._static(u.path)
-        except Exception as e:
-            self._json({"error": str(e)}, 500)
+                self._static(url.path)
+        except InputError as exc:
+            self._json({"error": str(exc)}, 400)
+        except (DatabaseError, ValueError) as exc:
+            self._json({"error": str(exc)}, 503)
 
 
 if __name__ == "__main__":
-    print(f"CABDD dashboard → http://0.0.0.0:{PORT}  (PG {PGHOST}:{PGPORT}/{PGUSER})")
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    print(f"CABDD dashboard: http://{BIND_HOST}:{PORT} (PG {PGHOST}:{PGPORT}/{PGUSER})")
+    ThreadingHTTPServer((BIND_HOST, PORT), Handler).serve_forever()

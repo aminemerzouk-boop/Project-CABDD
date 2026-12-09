@@ -79,6 +79,13 @@ Sur une instance PostgreSQL vierge (depuis la racine du dépôt, après dépôt 
 | **09** | `sql/09_centre_transparent.sql` | Megharba Samou | Optimisation a verifier | Vues globales, routage `INSTEAD OF INSERT`, bilan XML reparti |
 | **10** | `sql/10_tests_et_plans.sql` | Amine & Samou | Tests implementes ; anomalies a corriger | Validation, `EXPLAIN ANALYZE` et simulation de panne FDW |
 
+### Interface de démonstration
+
+Après le chargement des bases, lancez `python app/server.py` et ouvrez
+`http://127.0.0.1:8000`. Les étapes Windows, la configuration et les tests de
+l’interface sont détaillés dans [`app/README.md`](app/README.md). Le lancement
+de l’interface ne reconstruit pas les bases.
+
 ### Exécution rapide sous Windows 11 (PowerShell)
 ```powershell
 .\run_all.ps1 -StopAt 4   # Tester l'Étape 1 (scripts 01 à 04)
