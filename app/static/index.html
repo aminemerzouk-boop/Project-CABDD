@@ -79,7 +79,54 @@
         <section id="view-plans" class="view" aria-labelledby="plans-title">
           <div class="page-heading"><div><div class="eyebrow"><span></span> OBSERVABILIT&Eacute;</div><h1 id="plans-title">Plans d'ex&eacute;cution</h1><p>Comparez la vue globale, l'acc&egrave;s explicite &agrave; la zone 1 et sa partition locale.</p></div></div>
           <div class="tool-card plan-intro"><div><h2>Analyse cibl&eacute;e &middot; f&eacute;vrier 2026</h2><p>Capteurs BJ-% et mesures hydro. La vue globale peut consulter les deux zones ; seul l'acc&egrave;s explicite cible la zone 1.</p></div><button id="run-plans" class="primary">Ex&eacute;cuter les plans <span>&#8594;</span></button></div>
-          <div id="plans-error" class="alert error" role="alert" hidden></div><div class="plan-grid"><article class="detail-card code-card"><div class="detail-card-title"><h3>Vue globale &middot; centre</h3><span>DEUX ZONES POSSIBLES</span></div><pre id="plan-global" class="code-block">Ex&eacute;cutez les plans pour voir le r&eacute;sultat.</pre></article><article class="detail-card code-card"><div class="detail-card-title"><h3>Zone 1 &middot; acc&egrave;s explicite</h3><span>FDW</span></div><pre id="plan-zone1" class="code-block">En attente.</pre></article><article class="detail-card code-card wide"><div class="detail-card-title"><h3>Zone 1 &middot; plan local</h3><span>PARTITIONS MENSUELLES</span></div><pre id="plan-local" class="code-block">En attente.</pre></article></div>
+          <div id="plans-error" class="alert error" role="alert" hidden></div>
+          <div class="plan-grid">
+            <article class="detail-card code-card">
+              <div class="detail-card-title plan-card-title"><div><h3>Vue globale &middot; centre</h3><span>DEUX ZONES POSSIBLES</span></div><button type="button" class="plan-help-button" data-help="global" aria-controls="help-global" aria-expanded="false"><span aria-hidden="true">?</span> Aide</button></div>
+              <div id="help-global" class="plan-help" hidden>
+                <div class="help-heading"><span class="help-icon blue">1</span><div><h4>Comment lire ce plan ?</h4><p>La requ&ecirc;te part de la vue globale au centre. Lisez les branches de bas en haut.</p></div></div>
+                <p id="observation-global" class="help-observation" aria-live="polite">Ex&eacute;cutez les plans pour voir ce qui est rep&eacute;r&eacute; dans le r&eacute;sultat.</p>
+                <ol class="help-steps">
+                  <li><b>Foreign Scan</b> : branche d'acc&egrave;s &agrave; une table distante via FDW. Regardez ses boucles et le nom <code>z1_mes</code> ou <code>z2_mes</code>.</li>
+                  <li><b>Remote SQL</b> : requ&ecirc;te transmise &agrave; la zone ; v&eacute;rifiez les filtres <code>BJ-%</code> et f&eacute;vrier.</li>
+                  <li><b>Append</b> : s'il appara&icirc;t, il rassemble les r&eacute;sultats des branches. <b>Aggregate</b> effectue le comptage.</li>
+                </ol>
+                <div class="help-keywords"><strong>Rep&egrave;res</strong><span><b>rows</b> dans <b>actual ...</b> : lignes produites par l'&eacute;tape par boucle, pas toujours le nombre de mesures. Avant <b>actual</b>, c'est une estimation.</span><span><b>cost</b> : estimation relative, pas des millisecondes. <b>Planning Time</b> : pr&eacute;paration ; <b>Execution Time</b> : ex&eacute;cution c&ocirc;t&eacute; PostgreSQL.</span></div>
+                <p class="help-caution">Une branche &agrave; 0 ligne n'est pas forc&eacute;ment &eacute;vit&eacute;e. Le plan global ne montre pas directement le choix des partitions dans les zones.</p>
+              </div>
+              <pre id="plan-global" class="code-block">Ex&eacute;cutez les plans pour voir le r&eacute;sultat.</pre>
+            </article>
+            <article class="detail-card code-card">
+              <div class="detail-card-title plan-card-title"><div><h3>Zone 1 &middot; acc&egrave;s explicite</h3><span>FDW</span></div><button type="button" class="plan-help-button" data-help="zone1" aria-controls="help-zone1" aria-expanded="false"><span aria-hidden="true">?</span> Aide</button></div>
+              <div id="help-zone1" class="plan-help" hidden>
+                <div class="help-heading"><span class="help-icon green">2</span><div><h4>Comment lire ce plan ?</h4><p>Depuis le centre, cette requ&ecirc;te vise explicitement la table distante de la zone 1.</p></div></div>
+                <p id="observation-zone1" class="help-observation" aria-live="polite">Ex&eacute;cutez les plans pour voir ce qui est rep&eacute;r&eacute; dans le r&eacute;sultat.</p>
+                <ol class="help-steps">
+                  <li><b>Foreign Scan</b> : recherche dans <code>z1_mes.mesure_hydro</code>, via FDW.</li>
+                  <li><b>Remote SQL</b> : commande envoy&eacute;e &agrave; la zone ; les filtres sont visibles s'ils ont &eacute;t&eacute; transmis.</li>
+                  <li><b>Aggregate / count(*)</b> : comptage des mesures. Il peut &ecirc;tre effectu&eacute; &agrave; distance si <code>Remote SQL</code> contient <code>count(*)</code>.</li>
+                </ol>
+                <div class="help-keywords"><strong>Rep&egrave;res</strong><span><b>rows</b> dans <b>actual ...</b> : lignes retourn&eacute;es par l'&eacute;tape par boucle ; pour un comptage distant, 1 peut d&eacute;signer la ligne du r&eacute;sultat, pas une mesure.</span><span><b>Execution Time</b> : temps de la requ&ecirc;te mesur&eacute; par PostgreSQL.</span></div>
+                <p class="help-caution">Ici, la zone est choisie explicitement : ce n'est pas une &eacute;limination automatique de zone par la vue globale.</p>
+              </div>
+              <pre id="plan-zone1" class="code-block">En attente.</pre>
+            </article>
+            <article class="detail-card code-card wide">
+              <div class="detail-card-title plan-card-title"><div><h3>Zone 1 &middot; plan local</h3><span>PARTITIONS MENSUELLES</span></div><button type="button" class="plan-help-button" data-help="local" aria-controls="help-local" aria-expanded="false"><span aria-hidden="true">?</span> Aide</button></div>
+              <div id="help-local" class="plan-help" hidden>
+                <div class="help-heading"><span class="help-icon purple">3</span><div><h4>Comment lire ce plan ?</h4><p>La requ&ecirc;te est ex&eacute;cut&eacute;e directement dans la base zone1, sur sa table partitionn&eacute;e.</p></div></div>
+                <p id="observation-local" class="help-observation" aria-live="polite">Ex&eacute;cutez les plans pour voir ce qui est rep&eacute;r&eacute; dans le r&eacute;sultat.</p>
+                <ol class="help-steps">
+                  <li><b>Scan</b> : rep&eacute;rez les noms des partitions lues, notamment <code>mesure_hydro_2026_02</code> pour f&eacute;vrier.</li>
+                  <li><b>Index Scan / Index Only Scan / Seq Scan</b> : mani&egrave;res possibles de lire les lignes ; la m&eacute;thode peut changer.</li>
+                  <li><b>Filter / Index Cond</b> : conditions appliqu&eacute;es. <b>Aggregate</b> effectue ensuite le comptage.</li>
+                </ol>
+                <div class="help-keywords"><strong>Rep&egrave;res</strong><span><b>rows</b> dans <b>actual ...</b> et <b>loops</b> : lignes produites par boucle et nombre de passages.</span><span><b>Buffers</b> : informations de lecture et de cache ; <b>cost</b> est une estimation, pas une dur&eacute;e en millisecondes.</span></div>
+                <p class="help-caution">Si seule la partition de f&eacute;vrier est lue dans le plan local, les autres ont &eacute;t&eacute; &eacute;cart&eacute;es pour cette requ&ecirc;te. Cela ne prouve pas l'&eacute;limination d'une zone dans le plan global.</p>
+              </div>
+              <pre id="plan-local" class="code-block">En attente.</pre>
+            </article>
+          </div>
         </section>
       </main>
     </div>

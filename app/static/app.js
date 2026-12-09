@@ -311,8 +311,45 @@ $("#download-xml").addEventListener("click", () => {
   link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
+// Help panels describe only evidence visible in the current plan text.
+$$(".plan-help-button").forEach((button) => {
+  button.addEventListener("click", () => {
+    const panel = document.getElementById(button.getAttribute("aria-controls"));
+    const open = button.getAttribute("aria-expanded") !== "true";
+    button.setAttribute("aria-expanded", String(open));
+    panel.hidden = !open;
+  });
+});
+
+function planObservation(kind, plan) {
+  let text;
+  if (kind === "global") {
+    const zones = [];
+    if (plan.includes("z1_mes.mesure_hydro")) zones.push("zone 1");
+    if (plan.includes("z2_mes.mesure_hydro")) zones.push("zone 2");
+    text = zones.length ? `Le plan mentionne : ${zones.join(" et ")}. V\u00e9rifiez les branches et leurs boucles.` :
+      "Les noms de zones n'ont pas \u00e9t\u00e9 rep\u00e9r\u00e9s automatiquement ; lisez le plan ci-dessous.";
+  } else if (kind === "zone1") {
+    text = plan.includes("z1_mes.mesure_hydro") ? "Le plan mentionne la table distante de la zone 1." :
+      "Le nom de la table distante n'a pas \u00e9t\u00e9 rep\u00e9r\u00e9 automatiquement ; lisez le plan ci-dessous.";
+    if (/Remote SQL:.*SELECT\s+count\s*\(/i.test(plan)) text += " Le comptage appara\u00eet dans Remote SQL.";
+  } else {
+    const parts = [...new Set(plan.match(/\bmesure_hydro_(?:[0-9]{4}_[0-9]{2}|default)\b/g) || [])];
+    text = parts.length ? `Noms de partitions rep\u00e9r\u00e9s : ${parts.join(", ")}. V\u00e9rifiez les lignes de scan et leurs boucles.` :
+      "Aucun nom de partition rep\u00e9r\u00e9 automatiquement ; lisez les lignes de scan du plan.";
+  }
+  const time = plan.match(/Execution Time:\s*([0-9]+(?:\.[0-9]+)?)\s*ms/i);
+  if (time) text += ` Temps d'ex\u00e9cution indiqu\u00e9 : ${time[1]} ms.`;
+  return text;
+}
+
+function planObservations(text) {
+  ["global", "zone1", "local"].forEach((kind) => { $(`#observation-${kind}`).textContent = text; });
+}
+
 $("#run-plans").addEventListener("click", async () => {
   message("#plans-error", "");
+  planObservations("Ex\u00e9cution des plans en cours\u2026");
   $("#run-plans").disabled = true;
   ["#plan-global", "#plan-zone1", "#plan-local"].forEach((id) => { $(id).textContent = "Ex\u00e9cution en cours\u2026"; });
   try {
@@ -320,8 +357,10 @@ $("#run-plans").addEventListener("click", async () => {
     $("#plan-global").textContent = plans.global;
     $("#plan-zone1").textContent = plans.zone1;
     $("#plan-local").textContent = plans.local;
+    ["global", "zone1", "local"].forEach((kind) => { $(`#observation-${kind}`).textContent = planObservation(kind, plans[kind]); });
   } catch (error) {
     message("#plans-error", error.message);
+    planObservations("Plan indisponible : aucune observation ne peut \u00eatre tir\u00e9e de cette ex\u00e9cution.");
     ["#plan-global", "#plan-zone1", "#plan-local"].forEach((id) => { $(id).textContent = "Plan indisponible."; });
   } finally { $("#run-plans").disabled = false; }
 });

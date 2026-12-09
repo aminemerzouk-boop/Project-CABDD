@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import unittest
+from html.parser import HTMLParser
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,6 +17,30 @@ from unittest.mock import patch
 spec = importlib.util.spec_from_file_location("cabdd_server", Path(__file__).resolve().parents[1] / "server.py")
 server = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(server)
+
+
+class PlanHelpMarkupTests(unittest.TestCase):
+    def test_each_plan_has_a_collapsed_help_panel(self):
+        class Collector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.buttons = []
+                self.ids = set()
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if "id" in attrs:
+                    self.ids.add(attrs["id"])
+                if tag == "button" and "plan-help-button" in attrs.get("class", "").split():
+                    self.buttons.append(attrs)
+
+        collector = Collector()
+        collector.feed((Path(__file__).resolve().parents[1] / "static" / "index.html").read_text(encoding="utf-8"))
+        self.assertEqual({button["data-help"] for button in collector.buttons}, {"global", "zone1", "local"})
+        for button in collector.buttons:
+            self.assertEqual(button.get("aria-expanded"), "false")
+            self.assertIn(button.get("aria-controls"), collector.ids)
+            self.assertIn("observation-" + button["data-help"], collector.ids)
 
 
 class DateValidationTests(unittest.TestCase):

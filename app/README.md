@@ -14,7 +14,11 @@ paginée et le détail avec le XML d’origine. Ces informations sont lues dans
 Les autres écrans permettent de générer et télécharger le bilan XML, puis de
 comparer trois plans : vue globale, accès FDW explicite à la zone 1 et plan local
 de la zone 1. La vue globale peut consulter **les deux zones**, même avec un
-filtre qui ne renvoie des lignes que pour la zone 1.
+filtre qui ne renvoie des lignes que pour la zone 1. Chaque plan possède un
+bouton **Aide** : il explique ses étapes et ses mots-clés. Après exécution,
+l'encadré bleu signale les noms de zones ou de partitions et le temps repérés
+dans le texte du plan. Ce repérage est indicatif : il ne remplace pas la lecture
+du plan, notamment des boucles et des étapes effectivement exécutées.
 
 ## Préparer la démonstration sous Windows 11
 
