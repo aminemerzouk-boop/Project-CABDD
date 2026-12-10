@@ -189,15 +189,16 @@ def sql_text(value, max_length):
     return "convert_from(decode('%s', 'hex'), 'UTF8')" % value.encode("utf-8").hex()
 
 
-def decimal_input(value):
-    if not isinstance(value, str) or not re.fullmatch(r"-?[0-9]{1,4}(?:\.[0-9]{1,2})?", value):
-        raise InputError("Indiquez un nombre valide avec au plus deux decimales.")
+def decimal_input(value, max_abs=1000, places=2):
+    pattern = r"-?[0-9]{1,4}(?:\.[0-9]{1," + str(places) + r"})?"
+    if not isinstance(value, str) or not re.fullmatch(pattern, value):
+        raise InputError("Indiquez un nombre valide avec au plus " + str(places) + " decimales.")
     try:
         number = Decimal(value)
     except InvalidOperation as exc:
         raise InputError("Nombre invalide.") from exc
-    if abs(number) > 1000:
-        raise InputError("Le nombre doit etre compris entre -1000 et 1000.")
+    if abs(number) > max_abs:
+        raise InputError("Nombre hors plage autorisee.")
     return format(number, "f")
 
 
@@ -250,6 +251,52 @@ def api_operations(params):
     """ % (station1, station2, temperature, temperature))
 
 
+
+def checked_number(params, key, minimum, maximum, places=2):
+    value = decimal_input(one_param(params, key), max_abs=9000, places=places)
+    if not Decimal(str(minimum)) <= Decimal(value) <= Decimal(str(maximum)):
+        raise InputError("Valeur hors plage pour " + key + ".")
+    return value
+
+
+def api_distance_positions(params):
+    values = []
+    for n in (1, 2):
+        values.append(checked_number(params, "lat" + str(n), -90, 90, places=6))
+        values.append(checked_number(params, "lon" + str(n), -180, 180, places=6))
+        values.append(checked_number(params, "alt" + str(n), -500, 9000))
+    return json_query("""
+        SELECT json_build_object('distance_km', distance_km(
+            ROW(%s, %s, %s)::t_position, ROW(%s, %s, %s)::t_position))::text
+    """ % tuple(values))
+
+
+def api_operations_objets(params):
+    temp = checked_number(params, "temperature", -60, 60)
+    pm25 = checked_number(params, "pm25", 0, 500)
+    pm10 = checked_number(params, "pm10", 0, 1000)
+    no2 = checked_number(params, "no2", 0, 1000)
+    hum = checked_number(params, "humidite", 0, 100)
+    pluie = checked_number(params, "pluie", 0, 500)
+    air = "ROW(%s,%s,%s)::t_qualite_air" % (pm25, pm10, no2)
+    hydro = "ROW(%s,%s)::t_hydrometrie" % (hum, pluie)
+    details = []
+    for kind, grandeur, val in (("temperature", "valeur", temp), ("air", "pm25", pm25),
+                               ("air", "pm10", pm10), ("air", "no2", no2),
+                               ("hydro", "humidite", hum), ("hydro", "pluie", pluie)):
+        details.append("SELECT '%s'::text AS type, grandeur, borne, seuil, unite FROM seuils_franchis('%s','%s',%s::numeric)" % (kind, kind, grandeur, val))
+    return json_query("""
+        SELECT json_build_object(
+          'temperature_depasse', depasse_seuil_temperature(%s::numeric),
+          'air_depasse', depasse_seuil_air(%s),
+          'hydro_depasse', depasse_seuil_hydro(%s),
+          'pluie_pouces', pluie_mm_vers_pouces(%s),
+          'point_rosee', CASE WHEN %s::numeric = 0 THEN NULL ELSE point_de_rosee(%s::numeric, %s) END,
+          'franchis', (SELECT COALESCE(json_agg(row_to_json(f)), '[]'::json) FROM (%s) f),
+          'configures', (SELECT COALESCE(json_agg(json_build_object('type', type_capteur, 'grandeur', grandeur, 'borne', borne, 'valeur', valeur, 'unite', unite)), '[]'::json) FROM seuil_alerte)
+        )::text
+    """ % (temp, air, hydro, hydro, hum, temp, hydro, " UNION ALL ".join(details)))
+
 def api_lot(params):
     identifier = one_param(params, "id")
     if not re.fullmatch(r"[0-9]{1,19}", identifier) or not 1 <= int(identifier) <= 9223372036854775807:
@@ -278,10 +325,28 @@ def api_lot(params):
 
 
 def api_test_routage(payload):
-    if not isinstance(payload, dict) or set(payload) != {"capteur", "instant", "temperature"}:
+    if not isinstance(payload, dict):
         raise InputError("Donnees de test invalides.")
+    # Keep the original temperature payload supported for existing clients.
+    if set(payload) == {"capteur", "instant", "temperature"}:
+        payload = {"capteur": payload["capteur"], "instant": payload["instant"],
+                   "type": "temperature", "valeurs": {"temperature": payload["temperature"]}}
+    if set(payload) != {"capteur", "instant", "type", "valeurs"}:
+        raise InputError("Donnees de test invalides.")
+    configs = {
+        "temperature": ("temperature", "temperature", ("temperature",), None),
+        "air": ("air", "valeurs_air", ("pm25", "pm10", "no2"), "t_qualite_air"),
+        "hydro": ("hydro", "valeurs_hydro", ("humidite", "pluie"), "t_hydrometrie"),
+    }
+    kind = payload["type"]
+    if not isinstance(kind, str) or kind not in configs or not isinstance(payload["valeurs"], dict):
+        raise InputError("Type ou valeurs invalides.")
+    table, column, fields, composite = configs[kind]
+    if set(payload["valeurs"]) != set(fields):
+        raise InputError("Champs de mesure invalides.")
+    nums = [decimal_input(payload["valeurs"][field]) for field in fields]
+    value = nums[0] + "::numeric" if composite is None else "ROW(" + ",".join(nums) + ")::" + composite
     sensor = sql_text(payload["capteur"], 15)
-    value = decimal_input(payload["temperature"])
     instant = payload["instant"]
     if not isinstance(instant, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2})?", instant):
         raise InputError("Instant invalide.")
@@ -289,8 +354,8 @@ def api_test_routage(payload):
         instant = datetime.fromisoformat(instant).isoformat(sep=" ", timespec="seconds")
     except ValueError as exc:
         raise InputError("Instant invalide.") from exc
-    # The response is returned only after ROLLBACK completes successfully.
-    # If psql fails, closing its connection also aborts the open transaction.
+    # Table, column and composite type are selected only from configs above.
+    # Return a success only after ROLLBACK completes successfully.
     sql = """
       BEGIN;
       CREATE TEMP TABLE test_routage_result (result json) ON COMMIT DROP;
@@ -298,10 +363,10 @@ def api_test_routage(payload):
       DECLARE v_id bigint; v_z1 boolean; v_z2 boolean; v_state text; v_message text;
       BEGIN
         BEGIN
-          INSERT INTO mesure_temperature (code_capteur, instant_mesure, temperature)
-          VALUES (%s, TIMESTAMP '%s', %s::numeric) RETURNING id_mesure INTO v_id;
-          SELECT EXISTS(SELECT 1 FROM z1_mes.mesure_temperature WHERE id_mesure=v_id AND code_capteur=%s AND instant_mesure=TIMESTAMP '%s') INTO v_z1;
-          SELECT EXISTS(SELECT 1 FROM z2_mes.mesure_temperature WHERE id_mesure=v_id AND code_capteur=%s AND instant_mesure=TIMESTAMP '%s') INTO v_z2;
+          INSERT INTO mesure_%s (code_capteur, instant_mesure, %s)
+          VALUES (%s, TIMESTAMP '%s', %s) RETURNING id_mesure INTO v_id;
+          SELECT EXISTS(SELECT 1 FROM z1_mes.mesure_%s WHERE id_mesure=v_id AND code_capteur=%s AND instant_mesure=TIMESTAMP '%s') INTO v_z1;
+          SELECT EXISTS(SELECT 1 FROM z2_mes.mesure_%s WHERE id_mesure=v_id AND code_capteur=%s AND instant_mesure=TIMESTAMP '%s') INTO v_z2;
           INSERT INTO test_routage_result VALUES (json_build_object('acceptee', true, 'id', v_id::text, 'zone1', v_z1, 'zone2', v_z2));
         EXCEPTION WHEN check_violation OR foreign_key_violation OR unique_violation OR not_null_violation OR numeric_value_out_of_range THEN
           GET STACKED DIAGNOSTICS v_state = RETURNED_SQLSTATE, v_message = MESSAGE_TEXT;
@@ -310,7 +375,7 @@ def api_test_routage(payload):
       END $demo$;
       SELECT result::text FROM test_routage_result;
       ROLLBACK;
-    """ % (sensor, instant, value, sensor, instant, sensor, instant)
+    """ % (table, column, sensor, instant, value, table, sensor, instant, table, sensor, instant)
     return json_query(sql)
 
 def api_explain():
@@ -378,6 +443,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(api_mesures(parse_qs(url.query, keep_blank_values=True)))
             elif url.path == "/api/operations":
                 self._json(api_operations(parse_qs(url.query, keep_blank_values=True)))
+            elif url.path == "/api/operations-objets":
+                self._json(api_operations_objets(parse_qs(url.query, keep_blank_values=True)))
+            elif url.path == "/api/distance-positions":
+                self._json(api_distance_positions(parse_qs(url.query, keep_blank_values=True)))
             elif url.path == "/api/lot":
                 result = api_lot(parse_qs(url.query, keep_blank_values=True))
                 if result is None:

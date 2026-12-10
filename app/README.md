@@ -14,14 +14,22 @@ paginée et le détail avec le XML d’origine. Ces informations sont lues dans
 Les parcours interactifs complémentaires :
 
 - **Mesures** : depuis une station, cliquez sur « Voir » à côté d'un capteur,
-  ou recherchez son code et sa période. Les valeurs affichent la zone réellement
-  interrogée et le lien vers leur lot lorsqu'il existe.
+  ou sélectionnez l’un des capteurs du référentiel et une période. Un code
+  personnalisé reste possible. Les valeurs affichent la zone réellement
+  interrogée et le lien vers leur lot lorsqu’il existe.
 - **Opérations objet** : la distance, la conversion et le dépassement de seuil
-  utilisent les fonctions SQL et les seuils du centre.
+  utilisent les fonctions SQL et les seuils du centre. On peut aussi calculer
+  la distance entre deux positions, tester les seuils de température, d’air
+  et d’hydrométrie, voir les seuils franchis et les seuils configurés, convertir
+  la pluie en pouces et calculer le point de rosée. Avec une humidité nulle,
+  le point de rosée est indéfini. Les dépassements ne portent que sur les seuils
+  configurés et pris en compte par les fonctions correspondantes.
 - **Lots XML** : un identifiant affiche le XML brut et les mesures portant cet
   identifiant de lot. Chaque liste montre au maximum 100 lignes ; les totaux
   restent complets. Le lien `id_lot` des zones n'a pas de clé étrangère distante.
-- **Test de routage** : une insertion de température est réellement tentée via
+- **Test de routage** : choisissez un capteur du référentiel ou saisissez un
+  code personnalisé. Son type est présélectionné, mais il peut être modifié pour
+  tester un refus. Une insertion de température, d’air ou d’hydrométrie est tentée via
   le centre, sa présence dans chaque zone est vérifiée avant un `ROLLBACK`, puis
   le résultat est affiché. La réponse de succès n'est envoyée qu'après l'annulation.
   Aucune ligne de test n'est conservée en cas de succès ; les séquences peuvent

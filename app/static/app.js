@@ -195,7 +195,7 @@ async function openStation(code) {
       const action = document.createElement("td"), button = document.createElement("button");
       button.type = "button"; button.className = "subtle-button"; button.textContent = "Voir";
       button.setAttribute("aria-label", `Voir les mesures du capteur ${capteur.code}`);
-      button.addEventListener("click", () => { dialog.close(); showView("mesures"); $("#measure-sensor").value = capteur.code; measureOffset = 0; measureQuery = {capteur: capteur.code, debut: $("#measure-start").value, fin: $("#measure-end").value}; loadMeasures(); });
+      button.addEventListener("click", () => { dialog.close(); showView("mesures"); chooseMeasureSensor(capteur.code); measureOffset = 0; measureQuery = {capteur: capteur.code, debut: $("#measure-start").value, fin: $("#measure-end").value}; loadMeasures(); });
       action.append(button); tr.append(action); body.append(tr);
     });
     table.append(body); wrap.append(table); content.append(wrap, note("Dates issues du r\u00e9f\u00e9rentiel ma\u00eetre. La date de retrait, si pr\u00e9sente, est inclusive."));
@@ -270,13 +270,68 @@ $("#isolees-next").addEventListener("click", () => { state.offset += 20; loadIso
 
 let measureOffset = 0, measureRequest = 0, measureQuery = null;
 
+let sensorRecords = [], sensorPromise = null;
+
+function updateCustomSensor(prefix) {
+  const custom = $(`#${prefix}-sensor`).value === "__custom__";
+  $(`#${prefix}-custom-label`).hidden = !custom;
+  $(`#${prefix}-custom-sensor`).disabled = !custom;
+  $(`#${prefix}-custom-sensor`).required = custom;
+}
+function selectedSensor(prefix) {
+  return $(`#${prefix}-sensor`).value === "__custom__" ? $(`#${prefix}-custom-sensor`).value.trim() : $(`#${prefix}-sensor`).value;
+}
+function renderSensorSelect(prefix, sensors) {
+  const select = $(`#${prefix}-sensor`), previous = select.dataset.pending || select.value;
+  select.replaceChildren();
+  const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "Choisir un capteur..."; select.append(placeholder);
+  [1, 2].forEach((zone) => {
+    const group = document.createElement("optgroup"); group.label = `Zone ${zone}`;
+    sensors.filter((sensor) => sensor.zone === zone).forEach((sensor) => {
+      const option = document.createElement("option"); option.value = sensor.code;
+      option.textContent = `${sensor.code} \u00b7 ${sensorTypes[sensor.type] || sensor.type}`; group.append(option);
+    });
+    if (group.children.length) select.append(group);
+  });
+  const custom = document.createElement("option"); custom.value = "__custom__"; custom.textContent = "Autre code (test)"; select.append(custom);
+  if (previous && sensors.some((sensor) => sensor.code === previous)) select.value = previous;
+  else if (previous && previous !== "__custom__") { select.value = "__custom__"; $(`#${prefix}-custom-sensor`).value = previous; }
+  else select.value = previous || "";
+  delete select.dataset.pending;
+  updateCustomSensor(prefix);
+}
+function chooseMeasureSensor(code) {
+  const select = $("#measure-sensor");
+  if ([...select.options].some((option) => option.value === code)) { select.value = code; updateCustomSensor("measure"); }
+  else select.dataset.pending = code;
+}
 async function loadSensorOptions() {
   try {
-    const sensors = await get("/api/capteurs"), list = $("#sensor-options");
-    list.replaceChildren();
-    sensors.forEach((sensor) => { const option = document.createElement("option"); option.value = sensor.code; option.label = `${sensor.station} \u00b7 ${sensorTypes[sensor.type] || sensor.type}`; list.append(option); });
-  } catch (_) { /* The form remains usable without suggestions. */ }
+    if (!sensorPromise) sensorPromise = get("/api/capteurs").finally(() => { sensorPromise = null; });
+    sensorRecords = await sensorPromise;
+    ["measure", "route"].forEach((prefix) => renderSensorSelect(prefix, sensorRecords));
+    message("#measure-error", ""); message("#route-error", "");
+  } catch (error) {
+    ["measure", "route"].forEach((prefix) => {
+      renderSensorSelect(prefix, []);
+      message(`#${prefix}-error`, `${error.message} La liste est indisponible ; le code personnalis\u00e9 reste possible.`);
+    });
+  }
 }
+$("#measure-sensor").addEventListener("change", () => updateCustomSensor("measure"));
+$("#route-sensor").addEventListener("change", () => {
+  updateCustomSensor("route");
+  const sensor = sensorRecords.find((item) => item.code === $("#route-sensor").value);
+  if (sensor && ["temperature", "air", "hydro"].includes(sensor.type)) { $("#route-type").value = sensor.type; updateRouteFields(); }
+});
+function updateRouteFields() {
+  const kind = $("#route-type").value;
+  $$("[data-route-fields]").forEach((group) => {
+    const active = group.dataset.routeFields === kind; group.hidden = !active;
+    group.querySelectorAll("input").forEach((input) => { input.disabled = !active; input.required = active; });
+  });
+}
+$("#route-type").addEventListener("change", updateRouteFields);
 
 async function loadStationOptions() {
   try {
@@ -326,7 +381,7 @@ async function loadMeasures() {
 }
 $("#measure-form").addEventListener("submit", (event) => {
   event.preventDefault(); measureOffset = 0;
-  measureQuery = {capteur: $("#measure-sensor").value, debut: $("#measure-start").value, fin: $("#measure-end").value};
+  measureQuery = {capteur: selectedSensor("measure"), debut: $("#measure-start").value, fin: $("#measure-end").value};
   loadMeasures();
 });
 $("#measure-prev").addEventListener("click", () => { measureOffset = Math.max(0, measureOffset - 20); loadMeasures(); });
@@ -345,6 +400,48 @@ $("#operation-form").addEventListener("submit", async (event) => {
     $("#op-threshold").className = `operation-status ${result.seuils.length && result.depasse ? "over" : ""}`;
     $("#op-threshold-detail").textContent = result.seuils.length ? result.seuils.map((item) => `${item.borne} : ${item.valeur} ${item.unite}`).join(" \u00b7 ") : "Aucun seuil de temp\u00e9rature configur\u00e9";
   } catch (error) { message("#operation-error", error.message); }
+});
+
+$("#position-form").addEventListener("submit", async (event) => {
+  event.preventDefault(); message("#position-error", ""); $("#position-result").textContent = "Calcul en cours\u2026";
+  try {
+    const result = await get(`/api/distance-positions?${new URLSearchParams(new FormData(event.currentTarget))}`);
+    $("#position-result").textContent = `Distance : ${result.distance_km} km (latitude et longitude).`;
+  } catch (error) { $("#position-result").textContent = "Calcul indisponible."; message("#position-error", error.message); }
+});
+
+$("#object-form").addEventListener("submit", async (event) => {
+  event.preventDefault(); message("#object-error", ""); $("#object-results").hidden = true;
+  try {
+    const result = await get(`/api/operations-objets?${new URLSearchParams(new FormData(event.currentTarget))}`);
+    const summary = $("#object-summary"); summary.replaceChildren();
+    [["Temp\u00e9rature", "temperature", result.temperature_depasse], ["Qualit\u00e9 de l'air", "air", result.air_depasse], ["Hydrom\u00e9trie", "hydro", result.hydro_depasse]].forEach(([label, type, exceeded]) => {
+      const relevant = result.configures.some((entry) => entry.type === type &&
+        (type === "temperature" ? entry.grandeur === "valeur" : type === "air" ? ["pm25", "pm10", "no2"].includes(entry.grandeur) && entry.borne === "max" :
+          (entry.grandeur === "pluie" && entry.borne === "max") || (entry.grandeur === "humidite" && ["min", "max"].includes(entry.borne))));
+      const row = document.createElement("div"); row.className = "object-value";
+      const name = document.createElement("span"), value = document.createElement("strong"); name.textContent = `Seuil ${label}`;
+      value.textContent = !relevant ? "Non configur\u00e9" : exceeded ? "D\u00e9pass\u00e9" : "Non d\u00e9pass\u00e9";
+      if (relevant && exceeded) value.classList.add("over"); row.append(name, value); summary.append(row);
+    });
+    [["Pluie en pouces", `${result.pluie_pouces} pouces`], ["Point de ros\u00e9e", result.point_rosee == null ? "Non d\u00e9fini (humidit\u00e9 nulle)" : `${result.point_rosee} \u00b0C`]].forEach(([label, val]) => {
+      const row = document.createElement("div"), name = document.createElement("span"), value = document.createElement("strong");
+      row.className = "object-value"; name.textContent = label; value.textContent = val; row.append(name, value); summary.append(row);
+    });
+    const list = $("#object-thresholds"); list.replaceChildren();
+    if (!result.franchis.length) list.append(note("Aucun seuil franchi parmi les seuils configur\u00e9s."));
+    result.franchis.forEach((item) => {
+      const row = document.createElement("div"); row.className = "threshold-line";
+      row.textContent = `${sensorTypes[item.type] || item.type} \u00b7 ${item.grandeur} : ${item.borne} ${item.seuil} ${item.unite}`; list.append(row);
+    });
+    const configured = $("#object-configured"); configured.replaceChildren();
+    if (!result.configures.length) configured.append(note("Aucun seuil configur\u00e9."));
+    result.configures.forEach((item) => {
+      const row = document.createElement("div"); row.className = "threshold-line";
+      row.textContent = `${sensorTypes[item.type] || item.type} \u00b7 ${item.grandeur} : ${item.borne} ${item.valeur} ${item.unite}`; configured.append(row);
+    });
+    $("#object-results").hidden = false;
+  } catch (error) { message("#object-error", error.message); }
 });
 
 let lotRequest = 0;
@@ -372,7 +469,9 @@ $("#lot-form").addEventListener("submit", (event) => { event.preventDefault(); l
 $("#route-form").addEventListener("submit", async (event) => {
   event.preventDefault(); message("#route-error", ""); $("#route-submit").disabled = true;
   $("#route-result").textContent = "Test en cours\u2026";
-  const payload = {capteur: $("#route-sensor").value, instant: $("#route-instant").value, temperature: $("#route-temperature").value};
+  const type = $("#route-type").value, valeurs = {};
+  document.querySelectorAll(`[data-route-fields="${type}"] [data-route-value]`).forEach((input) => { valeurs[input.dataset.routeValue] = input.value; });
+  const payload = {capteur: selectedSensor("route"), instant: $("#route-instant").value, type, valeurs};
   try {
     const result = await get("/api/test-routage", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
     const container = $("#route-result"); container.replaceChildren();

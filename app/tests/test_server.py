@@ -129,6 +129,43 @@ class DemoValidationTests(unittest.TestCase):
                 query.assert_not_called()
 
 
+class ExtendedOperationsTests(unittest.TestCase):
+    def test_position_coordinates_and_object_queries_are_validated(self):
+        positions = {key: [value] for key, value in {"lat1": "36.123456", "lon1": "5.123456", "alt1": "0", "lat2": "36.2", "lon2": "5.4", "alt2": "0"}.items()}
+        objects = {key: [value] for key, value in {"temperature": "20", "pm25": "30.5", "pm10": "60", "no2": "80", "humidite": "0", "pluie": "25.4"}.items()}
+        with patch.object(server, "json_query", return_value={}) as query:
+            server.api_distance_positions(positions)
+            self.assertIn("36.123456", query.call_args.args[0])
+            server.api_operations_objets(objects)
+            self.assertIn("point_de_rosee", query.call_args.args[0])
+            self.assertIn("seuils_franchis", query.call_args.args[0])
+        for function, valid, field, bad in ((server.api_distance_positions, positions, "lat1", "91"),
+                                             (server.api_distance_positions, positions, "lat1", "1;DROP TABLE station"),
+                                             (server.api_distance_positions, positions, "lat1", "1.1234567"),
+                                             (server.api_operations_objets, objects, "humidite", "101"),
+                                             (server.api_operations_objets, objects, "pm25", "NaN")):
+            invalid = dict(valid, **{field: [bad]})
+            with self.subTest(field=field, bad=bad), patch.object(server, "json_query") as query:
+                with self.assertRaises(server.InputError):
+                    function(invalid)
+                query.assert_not_called()
+
+    def test_routing_types_are_allowlisted_and_transaction_rolled_back(self):
+        for kind, values, table in (("air", {"pm25": "20", "pm10": "40", "no2": "30"}, "mesure_air"),
+                                     ("hydro", {"humidite": "55", "pluie": "0"}, "mesure_hydro")):
+            with self.subTest(kind=kind), patch.object(server, "json_query", return_value={}) as query:
+                server.api_test_routage({"capteur": "BJ-01-A1", "instant": "2026-02-01T23:58", "type": kind, "valeurs": values})
+                sql = query.call_args.args[0]
+                self.assertIn("INSERT INTO " + table, sql)
+                self.assertTrue(sql.strip().endswith("ROLLBACK;"))
+        for kind, values in (("air; DROP TABLE station", {}), ("air", {"pm25": "1; SELECT 1", "pm10": "2", "no2": "3"}),
+                             ("hydro", {"humidite": "55"})):
+            with self.subTest(kind=kind), patch.object(server, "json_query") as query:
+                with self.assertRaises(server.InputError):
+                    server.api_test_routage({"capteur": "BJ-01-A1", "instant": "2026-02-01T23:58", "type": kind, "valeurs": values})
+                query.assert_not_called()
+
+
 @unittest.skipUnless(os.environ.get("CABDD_TEST_BASE_URL"), "Set CABDD_TEST_BASE_URL to run HTTP integration tests")
 class HttpIntegrationTests(unittest.TestCase):
     def get_json(self, path):
@@ -247,6 +284,45 @@ class HttpIntegrationTests(unittest.TestCase):
                 result = self.post_json("/api/test-routage", {"capteur": code, "instant": instant, "temperature": value})
                 self.assertFalse(result["acceptee"])
                 self.assertEqual(result["sqlstate"], expected)
+        self.assertEqual(self.get_json("/api/kpi")["valides"], before)
+
+    def test_extended_object_functions_and_positions(self):
+        params = {"temperature": "20", "pm25": "30.5", "pm10": "60", "no2": "80", "humidite": "60", "pluie": "25.4"}
+        result = self.get_json("/api/operations-objets?" + urllib.parse.urlencode(params))
+        self.assertTrue(result["air_depasse"])
+        self.assertTrue(result["hydro_depasse"])
+        self.assertEqual(result["pluie_pouces"], 1)
+        self.assertEqual(result["point_rosee"], 11.99)
+        self.assertTrue(any(item["type"] == "air" and item["grandeur"] == "pm25" for item in result["franchis"]))
+        params["humidite"] = "0"
+        self.assertIsNone(self.get_json("/api/operations-objets?" + urllib.parse.urlencode(params))["point_rosee"])
+        coords = {"lat1": "36.700001", "lon1": "5.1", "alt1": "0", "lat2": "36.2", "lon2": "5.4", "alt2": "0"}
+        self.assertAlmostEqual(self.get_json("/api/distance-positions?" + urllib.parse.urlencode(coords))["distance_km"], 61.734, places=2)
+        coords["lon2"] = "181"
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.get_json("/api/distance-positions?" + urllib.parse.urlencode(coords))
+        self.assertEqual(caught.exception.code, 400)
+
+    def test_extended_routing_both_zones_and_rejections(self):
+        before = self.get_json("/api/kpi")["valides"]
+        cases = (("BJ-01-A1", "air", {"pm25": "20", "pm10": "40", "no2": "30"}, 1),
+                 ("BB-01-A1", "air", {"pm25": "20", "pm10": "40", "no2": "30"}, 2),
+                 ("BJ-01-H1", "hydro", {"humidite": "55", "pluie": "0"}, 1),
+                 ("BB-01-H1", "hydro", {"humidite": "55", "pluie": "0"}, 2))
+        for code, kind, values, zone in cases:
+            with self.subTest(code=code):
+                result = self.post_json("/api/test-routage", {"capteur": code, "instant": "2026-02-01T23:58:19", "type": kind, "valeurs": values})
+                self.assertTrue(result["acceptee"])
+                self.assertEqual((result["zone1"], result["zone2"]), (zone == 1, zone == 2))
+                rows = self.get_json("/api/mesures?" + urllib.parse.urlencode({"capteur": code, "debut": "2026-02-01", "fin": "2026-02-01"}))["lignes"]
+                self.assertNotIn(result["id"], {row["id"] for row in rows})
+        for code, kind, values in (("BJ-01-A1", "air", {"pm25": "501", "pm10": "40", "no2": "30"}),
+                                    ("BB-01-H1", "hydro", {"humidite": "101", "pluie": "0"}),
+                                    ("BJ-01-T1", "air", {"pm25": "20", "pm10": "40", "no2": "30"})):
+            with self.subTest(code=code, kind=kind):
+                result = self.post_json("/api/test-routage", {"capteur": code, "instant": "2026-02-01T23:58:19", "type": kind, "valeurs": values})
+                self.assertFalse(result["acceptee"])
+                self.assertEqual(result["sqlstate"], "23514")
         self.assertEqual(self.get_json("/api/kpi")["valides"], before)
 
     def test_demo_invalid_request_and_json_content_type(self):
