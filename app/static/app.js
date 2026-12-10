@@ -3,9 +3,9 @@ const $$ = (selector) => document.querySelectorAll(selector);
 const number = (value) => Number(value).toLocaleString("fr-FR");
 const state = { site: "centre", kpi: null, zones: null, stations: null, xml: null, refreshId: 0, stationRequest: 0, isolationRequest: 0, motif: "tous", offset: 0 };
 
-async function get(url) {
+async function get(url, options = {}) {
   let response;
-  try { response = await fetch(url, { cache: "no-store" }); }
+  try { response = await fetch(url, { cache: "no-store", ...options }); }
   catch (_) { throw new Error("Serveur de l'interface inaccessible. Relancez l'application."); }
   let data;
   try { data = await response.json(); }
@@ -29,7 +29,9 @@ function showView(view) {
     else el.removeAttribute("aria-current");
   });
   if (view === "isolees") loadIsolees();
-  $("#breadcrumb").textContent = { network: "Vue du r\u00e9seau", isolees: "Mesures isol\u00e9es", bilan: "Bilan journalier", plans: "Plans d'ex\u00e9cution" }[view];
+  if (view === "mesures" || view === "routage") loadSensorOptions();
+  if (view === "operations") loadStationOptions();
+  $("#breadcrumb").textContent = { network: "Vue du r\u00e9seau", mesures: "Mesures", operations: "Op\u00e9rations objet", lots: "Lots XML", routage: "Test de routage", isolees: "Mesures isol\u00e9es", bilan: "Bilan journalier", plans: "Plans d'ex\u00e9cution" }[view];
 }
 $$(".nav-item").forEach((button) => button.addEventListener("click", () => showView(button.dataset.view)));
 
@@ -184,13 +186,17 @@ async function openStation(code) {
     if (!data.capteurs.length) { content.append(note("Aucun capteur rattach\u00e9.")); return; }
     const wrap = document.createElement("div"); wrap.className = "table-wrap";
     const table = document.createElement("table"), head = document.createElement("thead"), header = document.createElement("tr");
-    ["CODE", "TYPE", "\u00c9TAT", "MISE EN SERVICE", "RETRAIT"].forEach((label) => { const th = document.createElement("th"); th.textContent = label; header.append(th); });
+    ["CODE", "TYPE", "\u00c9TAT", "MISE EN SERVICE", "RETRAIT", "MESURES"].forEach((label) => { const th = document.createElement("th"); th.textContent = label; header.append(th); });
     head.append(header); table.append(head);
     const body = document.createElement("tbody");
     data.capteurs.forEach((capteur) => {
       const tr = document.createElement("tr");
       tr.append(cell(capteur.code), cell(sensorTypes[capteur.type] || capteur.type), cell(sensorStates[capteur.etat] || capteur.etat), cell(capteur.mise_en_service), cell(capteur.retrait));
-      body.append(tr);
+      const action = document.createElement("td"), button = document.createElement("button");
+      button.type = "button"; button.className = "subtle-button"; button.textContent = "Voir";
+      button.setAttribute("aria-label", `Voir les mesures du capteur ${capteur.code}`);
+      button.addEventListener("click", () => { dialog.close(); showView("mesures"); $("#measure-sensor").value = capteur.code; measureOffset = 0; measureQuery = {capteur: capteur.code, debut: $("#measure-start").value, fin: $("#measure-end").value}; loadMeasures(); });
+      action.append(button); tr.append(action); body.append(tr);
     });
     table.append(body); wrap.append(table); content.append(wrap, note("Dates issues du r\u00e9f\u00e9rentiel ma\u00eetre. La date de retrait, si pr\u00e9sente, est inclusive."));
   } catch (error) {
@@ -261,6 +267,133 @@ function openIsolee(item) {
 $("#open-isolees").addEventListener("click", () => showView("isolees"));
 $("#isolees-prev").addEventListener("click", () => { state.offset = Math.max(0, state.offset - 20); loadIsolees(); });
 $("#isolees-next").addEventListener("click", () => { state.offset += 20; loadIsolees(); });
+
+let measureOffset = 0, measureRequest = 0, measureQuery = null;
+
+async function loadSensorOptions() {
+  try {
+    const sensors = await get("/api/capteurs"), list = $("#sensor-options");
+    list.replaceChildren();
+    sensors.forEach((sensor) => { const option = document.createElement("option"); option.value = sensor.code; option.label = `${sensor.station} \u00b7 ${sensorTypes[sensor.type] || sensor.type}`; list.append(option); });
+  } catch (_) { /* The form remains usable without suggestions. */ }
+}
+
+async function loadStationOptions() {
+  try {
+    const stations = await get("/api/stations");
+    ["#op-station1", "#op-station2"].forEach((id, index) => {
+      const select = $(id), previous = select.value; select.replaceChildren();
+      stations.forEach((station) => { const option = document.createElement("option"); option.value = station.code; option.textContent = `${station.code} \u00b7 ${station.nom}`; select.append(option); });
+      select.value = stations.some((station) => station.code === previous) ? previous : (index === 0 ? "BJ-01" : "SE-01");
+      if (!select.value && stations.length) select.selectedIndex = 0;
+    });
+    message("#operation-error", "");
+  } catch (error) { message("#operation-error", error.message); }
+}
+
+function formatValues(values) {
+  const names = {temperature: "Temp\u00e9rature", pm25: "PM2.5", pm10: "PM10", no2: "NO2", humidite: "Humidit\u00e9", pluie: "Pluie"};
+  const units = {temperature: "\u00b0C", pm25: "\u00b5g/m\u00b3", pm10: "\u00b5g/m\u00b3", no2: "\u00b5g/m\u00b3", humidite: "%", pluie: "mm"};
+  return Object.entries(values || {}).map(([key, value]) => `${names[key] || key} : ${value == null ? "\u2014" : value} ${units[key] || ""}`).join(" \u00b7 ");
+}
+
+function lotButton(id) {
+  const button = document.createElement("button"); button.type = "button"; button.className = "station-link";
+  button.textContent = String(id); button.addEventListener("click", () => { showView("lots"); $("#lot-id").value = String(id); loadLot(); });
+  return button;
+}
+
+async function loadMeasures() {
+  const request = ++measureRequest;
+  const params = new URLSearchParams({...measureQuery, offset: String(measureOffset)});
+  if (!measureQuery) return;
+  message("#measure-error", ""); $("#measure-rows").replaceChildren();
+  $("#measure-empty").hidden = false; $("#measure-empty").textContent = "Chargement\u2026";
+  $("#measure-range").textContent = "\u2014"; $("#measure-context").textContent = `${measureQuery.capteur} \u00b7 ${measureQuery.debut} au ${measureQuery.fin}`; $("#measure-prev").disabled = true; $("#measure-next").disabled = true;
+  try {
+    const data = await get(`/api/mesures?${params}`);
+    if (request !== measureRequest) return;
+    $("#measure-empty").textContent = "Aucune mesure pour ce capteur et cette p\u00e9riode.";
+    $("#measure-empty").hidden = data.lignes.length !== 0;
+    $("#measure-range").textContent = data.lignes.length ? `${number(data.offset + 1)}\u2013${number(data.offset + data.lignes.length)}` : "Aucun r\u00e9sultat";
+    $("#measure-prev").disabled = data.offset === 0; $("#measure-next").disabled = !data.suivant;
+    data.lignes.forEach((row) => {
+      const tr = document.createElement("tr"); tr.append(cell(row.instant_mesure.replace("T", " ")), cell(sensorTypes[row.type] || row.type), cell(formatValues(row.valeurs)), cell(`Zone ${row.zone}`));
+      const lot = document.createElement("td"); if (row.id_lot == null) lot.textContent = "Hors lot"; else lot.append(lotButton(row.id_lot));
+      tr.append(lot); $("#measure-rows").append(tr);
+    });
+  } catch (error) { if (request === measureRequest) { $("#measure-empty").textContent = "Mesures indisponibles."; message("#measure-error", error.message); } }
+}
+$("#measure-form").addEventListener("submit", (event) => {
+  event.preventDefault(); measureOffset = 0;
+  measureQuery = {capteur: $("#measure-sensor").value, debut: $("#measure-start").value, fin: $("#measure-end").value};
+  loadMeasures();
+});
+$("#measure-prev").addEventListener("click", () => { measureOffset = Math.max(0, measureOffset - 20); loadMeasures(); });
+$("#measure-next").addEventListener("click", () => { measureOffset += 20; loadMeasures(); });
+
+$("#operation-form").addEventListener("submit", async (event) => {
+  event.preventDefault(); message("#operation-error", "");
+  ["#op-distance", "#op-fahrenheit", "#op-threshold"].forEach((id) => { $(id).textContent = "\u2014"; });
+  $("#op-threshold-detail").textContent = "Seuils du r\u00e9f\u00e9rentiel";
+  const params = new URLSearchParams({station1: $("#op-station1").value, station2: $("#op-station2").value, temperature: $("#op-temp").value});
+  try {
+    const result = await get(`/api/operations?${params}`);
+    $("#op-distance").textContent = result.distance_km == null ? "Station inconnue" : `${result.distance_km} km`;
+    $("#op-fahrenheit").textContent = `${result.fahrenheit} \u00b0F`;
+    $("#op-threshold").textContent = !result.seuils.length ? "Non configur\u00e9" : result.depasse ? "D\u00e9pass\u00e9" : "Non d\u00e9pass\u00e9";
+    $("#op-threshold").className = `operation-status ${result.seuils.length && result.depasse ? "over" : ""}`;
+    $("#op-threshold-detail").textContent = result.seuils.length ? result.seuils.map((item) => `${item.borne} : ${item.valeur} ${item.unite}`).join(" \u00b7 ") : "Aucun seuil de temp\u00e9rature configur\u00e9";
+  } catch (error) { message("#operation-error", error.message); }
+});
+
+let lotRequest = 0;
+async function loadLot() {
+  const request = ++lotRequest, id = $("#lot-id").value;
+  message("#lot-error", ""); $("#lot-result").hidden = true;
+  try {
+    const lot = await get(`/api/lot?${new URLSearchParams({id})}`);
+    if (request !== lotRequest) return;
+    $("#lot-heading").textContent = `#${lot.id} \u00b7 ${lot.station}`;
+    $("#lot-sent").textContent = `Envoi : ${lot.envoi.replace("T", " ")}`;
+    $("#lot-valid-count").textContent = number(lot.valides_total); $("#lot-reject-count").textContent = number(lot.isolees_total);
+    $("#lot-valid-shown").textContent = `(${lot.valides.length} / ${lot.valides_total})`;
+    $("#lot-reject-shown").textContent = `(${lot.isolees.length} / ${lot.isolees_total})`;
+    $("#lot-xml").textContent = lot.xml;
+    const valid = $("#lot-valid-rows"), rejected = $("#lot-reject-rows"); valid.replaceChildren(); rejected.replaceChildren();
+    lot.valides.forEach((item) => { const tr = document.createElement("tr"); tr.append(cell(item.code_capteur), cell(item.instant_mesure.replace("T", " ")), cell(formatValues(item.valeurs))); valid.append(tr); });
+    lot.isolees.forEach((item) => { const tr = document.createElement("tr"); tr.append(cell(item.code_capteur_txt), cell(item.instant_txt), cell(motifs[item.motif] || item.motif)); rejected.append(tr); });
+    $("#lot-valid-empty").hidden = lot.valides.length !== 0; $("#lot-reject-empty").hidden = lot.isolees.length !== 0;
+    $("#lot-result").hidden = false;
+  } catch (error) { if (request === lotRequest) message("#lot-error", error.message); }
+}
+$("#lot-form").addEventListener("submit", (event) => { event.preventDefault(); loadLot(); });
+
+$("#route-form").addEventListener("submit", async (event) => {
+  event.preventDefault(); message("#route-error", ""); $("#route-submit").disabled = true;
+  $("#route-result").textContent = "Test en cours\u2026";
+  const payload = {capteur: $("#route-sensor").value, instant: $("#route-instant").value, temperature: $("#route-temperature").value};
+  try {
+    const result = await get("/api/test-routage", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload)});
+    const container = $("#route-result"); container.replaceChildren();
+    const status = document.createElement("p");
+    const detail = document.createElement("p"); detail.className = "route-detail";
+    if (result.acceptee) {
+      const verified = result.zone1 !== result.zone2;
+      status.className = `route-status ${verified ? "success" : "rejected"}`;
+      const where = verified ? (result.zone1 ? "zone 1" : "zone 2") : "stockage incoh\u00e9rent ou introuvable";
+      status.textContent = `Mesure accept\u00e9e temporairement \u00b7 ${where}`;
+      detail.textContent = `Identifiant attribu\u00e9 : ${result.id}. L'insertion a ensuite \u00e9t\u00e9 annul\u00e9e ; la s\u00e9quence peut avoir avanc\u00e9.`;
+    } else {
+      status.className = "route-status rejected";
+      const reasons = {"23514": "Une contrainte est viol\u00e9e : v\u00e9rifiez le type, la date et les bornes.", "23503": "Le capteur est inconnu ou une r\u00e9f\u00e9rence est absente.", "23505": "Une mesure pour ce capteur et cet instant existe d\u00e9j\u00e0.", "23502": "Une donn\u00e9e obligatoire manque.", "22003": "La valeur est hors de la plage num\u00e9rique."};
+      status.textContent = `Mesure refus\u00e9e \u00b7 SQLSTATE ${result.sqlstate}`;
+      detail.textContent = `${reasons[result.sqlstate] || "La base a refus\u00e9 la mesure."} Transaction annul\u00e9e. D\u00e9tail PostgreSQL : ${result.message}`;
+    }
+    container.append(status, detail);
+  } catch (error) { $("#route-result").textContent = "Le test n'a pas pu \u00eatre confirm\u00e9. V\u00e9rifiez la connexion."; message("#route-error", error.message); }
+  finally { $("#route-submit").disabled = false; }
+});
 
 function formatXml(xml) {
   let depth = 0;

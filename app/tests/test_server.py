@@ -101,6 +101,34 @@ class NewEndpointValidationTests(unittest.TestCase):
                 query.assert_not_called()
 
 
+class DemoValidationTests(unittest.TestCase):
+    def test_routing_sql_is_rollback_only_and_escapes_code(self):
+        code = "x' OR 1=1"
+        with patch.object(server, "json_query", return_value={}) as query:
+            server.api_test_routage({"capteur": code, "instant": "2026-02-01T23:58", "temperature": "20"})
+            sql = query.call_args.args[0]
+            self.assertNotIn(code, sql)
+            self.assertIn(code.encode().hex(), sql)
+            self.assertIn("BEGIN;", sql)
+            self.assertTrue(sql.strip().endswith("ROLLBACK;"))
+
+    def test_reject_invalid_inputs_without_query(self):
+        cases = (
+            (server.api_test_routage, {"capteur": "BJ-01-T1", "instant": "bad", "temperature": "20"}),
+            (server.api_test_routage, {"capteur": "BJ-01-T1", "instant": "2026-02-01T23:58", "temperature": "20; DROP TABLE station"}),
+            (server.api_test_routage, {"capteur": "BJ-01-T1", "instant": "2026-02-01T23:58", "temperature": "NaN"}),
+            (server.api_test_routage, {"capteur": "BJ-01-T1", "instant": "2026-02-01T23:58", "temperature": 20}),
+            (server.api_lot, {"id": ["1; SELECT 1"]}),
+            (server.api_mesures, {"capteur": ["BJ-01-T1"], "debut": ["2026-02-01"], "fin": ["2026-02-03"], "offset": ["-1"]}),
+            (server.api_operations, {"station1": ["BJ-01"], "station2": ["SE-01"], "temperature": ["1e99"]}),
+        )
+        for function, params in cases:
+            with self.subTest(params=params), patch.object(server, "json_query") as query:
+                with self.assertRaises(server.InputError):
+                    function(params)
+                query.assert_not_called()
+
+
 @unittest.skipUnless(os.environ.get("CABDD_TEST_BASE_URL"), "Set CABDD_TEST_BASE_URL to run HTTP integration tests")
 class HttpIntegrationTests(unittest.TestCase):
     def get_json(self, path):
@@ -167,6 +195,70 @@ class HttpIntegrationTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as caught:
                 self.get_json(path)
             self.assertEqual(caught.exception.code, status)
+
+    def post_json(self, path, data):
+        url = os.environ["CABDD_TEST_BASE_URL"].rstrip("/") + path
+        request = urllib.request.Request(url, data=json.dumps(data).encode("utf-8"), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=90) as response:
+            return json.load(response)
+
+    def test_mesures_and_operations(self):
+        sensors = self.get_json("/api/capteurs")
+        self.assertTrue(any(sensor["code"] == "BJ-01-H1" for sensor in sensors))
+        first = self.get_json("/api/mesures?capteur=BJ-01-H1&debut=2026-02-01&fin=2026-02-07&offset=0")
+        second = self.get_json("/api/mesures?capteur=BJ-01-H1&debut=2026-02-01&fin=2026-02-07&offset=20")
+        self.assertTrue(first["suivant"])
+        self.assertEqual(len(first["lignes"]), 20)
+        self.assertTrue(all(row["zone"] == 1 and row["type"] == "hydro" and "humidite" in row["valeurs"] for row in first["lignes"]))
+        self.assertTrue({row["id"] for row in first["lignes"]}.isdisjoint({row["id"] for row in second["lignes"]}))
+        ops = self.get_json("/api/operations?station1=BJ-01&station2=SE-01&temperature=41.2")
+        self.assertEqual(ops["distance_km"], 71.265)
+        self.assertEqual(ops["fahrenheit"], 106.16)
+        self.assertTrue(ops["depasse"])
+
+    def test_lot_counts_and_xml(self):
+        lot = self.get_json("/api/lot?id=1")
+        root = ET.fromstring(lot["xml"])
+        self.assertEqual(root.tag, "lot")
+        self.assertEqual(lot["station"], root.get("station"))
+        self.assertEqual(lot["valides_total"] + lot["isolees_total"], len(root.findall("mesure")))
+        self.assertEqual((lot["valides_total"], lot["isolees_total"]), (22, 2))
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.get_json("/api/lot?id=99999999")
+        self.assertEqual(caught.exception.code, 404)
+
+    def test_routing_rollback_and_rejections(self):
+        before = self.get_json("/api/kpi")["valides"]
+        for code, zone in (("BJ-01-T1", 1), ("BB-01-T1", 2)):
+            payload = {"capteur": code, "instant": "2026-02-01T23:58:09", "temperature": "20"}
+            result = self.post_json("/api/test-routage", payload)
+            self.assertTrue(result["acceptee"])
+            self.assertEqual((result["zone1"], result["zone2"]), (zone == 1, zone == 2))
+            after = self.get_json("/api/mesures?" + urllib.parse.urlencode({"capteur": code, "debut": "2026-02-01", "fin": "2026-02-01"}))
+            self.assertNotIn(result["id"], {row["id"] for row in after["lignes"]})
+        for code, instant, value, expected in (
+            ("BJ-01-T1", "2026-02-01T23:58:09", "61", "23514"),
+            ("BJ-01-A1", "2026-02-01T23:58:09", "20", "23514"),
+            ("UNKNOWN", "2026-02-01T23:58:09", "20", "23503"),
+            ("BJ-01-T1", "2026-01-01T00:00:00", "20", "23505"),
+            ("JJ-02-T1", "2026-03-18T21:00:00", "20", "23514"),
+        ):
+            with self.subTest(code=code, instant=instant, value=value):
+                result = self.post_json("/api/test-routage", {"capteur": code, "instant": instant, "temperature": value})
+                self.assertFalse(result["acceptee"])
+                self.assertEqual(result["sqlstate"], expected)
+        self.assertEqual(self.get_json("/api/kpi")["valides"], before)
+
+    def test_demo_invalid_request_and_json_content_type(self):
+        base = os.environ["CABDD_TEST_BASE_URL"].rstrip("/")
+        for path in ("/api/lot?id=0", "/api/operations?station1=BJ-01&station2=SE-01&temperature=NaN", "/api/mesures?capteur=BJ-01-T1&debut=2026-02-03&fin=2026-02-01"):
+            with self.subTest(path=path), self.assertRaises(urllib.error.HTTPError) as caught:
+                self.get_json(path)
+            self.assertEqual(caught.exception.code, 400)
+        request = urllib.request.Request(base + "/api/test-routage", data=b"x", headers={"Content-Type": "text/plain"})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request)
+        self.assertEqual(caught.exception.code, 415)
 
     def test_zone_plan_is_explicit_and_local_plan_exists(self):
         plans = self.get_json("/api/explain")

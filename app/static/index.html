@@ -15,6 +15,10 @@
       <div class="nav-label">ESPACE DE TRAVAIL</div>
       <nav aria-label="Navigation principale">
         <button class="nav-item active" data-view="network" aria-current="page"><span class="nav-icon">&#9673;</span> Vue du r&eacute;seau</button>
+        <button class="nav-item" data-view="mesures"><span class="nav-icon">&#9638;</span> Mesures</button>
+        <button class="nav-item" data-view="operations"><span class="nav-icon">&#9881;</span> Op&eacute;rations objet</button>
+        <button class="nav-item" data-view="lots"><span class="nav-icon">&#9636;</span> Lots XML</button>
+        <button class="nav-item" data-view="routage"><span class="nav-icon">&#8644;</span> Test de routage</button>
         <button class="nav-item" data-view="isolees"><span class="nav-icon">&#9888;</span> Mesures isol&eacute;es</button>
         <button class="nav-item" data-view="bilan"><span class="nav-icon">&#9636;</span> Bilan journalier</button>
         <button class="nav-item" data-view="plans"><span class="nav-icon">&#9776;</span> Plans d'ex&eacute;cution</button>
@@ -60,6 +64,35 @@
           <div class="page-footer">CABDD &middot; Merzouk Amine &amp; Megharba Samou <span>Variante A &nbsp;/&nbsp; PostgreSQL</span></div>
         </section>
 
+        <section id="view-mesures" class="view" aria-labelledby="mesures-title">
+          <div class="page-heading"><div><div class="eyebrow"><span></span> CONSULTATION DISTRIBU&Eacute;E</div><h1 id="mesures-title">Mesures d'un capteur</h1><p>Les donn&eacute;es sont lues dans les zones ; la zone affich&eacute;e est celle du stockage.</p></div></div>
+          <div class="tool-card"><div class="tool-heading"><h2>Choisir le capteur et la p&eacute;riode</h2><p>Les deux dates sont incluses. La consultation est pagin&eacute;e.</p></div>
+            <form id="measure-form" class="form-row"><label>CAPTEUR <input id="measure-sensor" list="sensor-options" value="BJ-01-H1" maxlength="15" required></label><label>DU <input id="measure-start" type="date" value="2026-02-01" required></label><label>AU <input id="measure-end" type="date" value="2026-02-07" required></label><button class="primary" type="submit">Afficher les mesures <span>&rarr;</span></button></form><div id="measure-error" class="alert error" role="alert" hidden></div></div>
+          <article class="detail-card"><div class="detail-card-title"><div><h3>Mesures valides</h3><p id="measure-context" class="list-hint">Valeurs et zone de stockage pour le capteur s&eacute;lectionn&eacute;.</p></div></div><div class="table-wrap"><table class="measure-table"><thead><tr><th>INSTANT</th><th>TYPE</th><th>VALEURS</th><th>ZONE</th><th>LOT</th></tr></thead><tbody id="measure-rows"></tbody></table></div><p class="empty" id="measure-empty">Choisissez un capteur et lancez la recherche.</p><div class="pagination"><span id="measure-range">&mdash;</span><div><button type="button" id="measure-prev" class="subtle-button" disabled>&larr; Pr&eacute;c&eacute;dent</button><button type="button" id="measure-next" class="subtle-button" disabled>Suivant &rarr;</button></div></div></article>
+        </section>
+
+        <section id="view-operations" class="view" aria-labelledby="operations-title">
+          <div class="page-heading"><div><div class="eyebrow"><span></span> MOD&Egrave;LE RELATIONNEL-OBJET</div><h1 id="operations-title">Op&eacute;rations sur les objets</h1><p>Utilisez les fonctions SQL du projet, sans modifier les donn&eacute;es.</p></div></div>
+          <div class="tool-card"><div class="tool-heading"><h2>Calculer et v&eacute;rifier</h2><p>La distance utilise la position des stations ; le seuil vient du r&eacute;f&eacute;rentiel.</p></div><form id="operation-form" class="form-row"><label>STATION 1 <select id="op-station1" required></select></label><label>STATION 2 <select id="op-station2" required></select></label><label>TEMP&Eacute;RATURE (&deg;C) <input id="op-temp" type="number" step="0.01" min="-1000" max="1000" value="41.2" required></label><button class="primary" type="submit">Calculer <span>&rarr;</span></button></form><div id="operation-error" class="alert error" role="alert" hidden></div></div>
+          <div class="stats operation-results"><article class="stat-card"><div class="stat-top">Distance entre stations</div><strong id="op-distance">&mdash;</strong><small>Fonction distance_stations_km</small></article><article class="stat-card"><div class="stat-top">Temp&eacute;rature convertie</div><strong id="op-fahrenheit">&mdash;</strong><small>Fonction celsius_vers_fahrenheit</small></article><article class="stat-card"><div class="stat-top">Seuil de temp&eacute;rature</div><strong id="op-threshold" class="operation-status">&mdash;</strong><small id="op-threshold-detail">Seuils du r&eacute;f&eacute;rentiel</small></article></div>
+        </section>
+
+        <section id="view-lots" class="view" aria-labelledby="lots-title">
+          <div class="page-heading"><div><div class="eyebrow"><span></span> DE L'ENTR&Eacute;E AU STOCKAGE</div><h1 id="lots-title">Explorer un lot XML</h1><p>Retrouvez le XML original et la qualification des mesures li&eacute;es au lot.</p></div></div>
+          <div class="tool-card"><form id="lot-form" class="form-row compact-form"><label>IDENTIFIANT DU LOT <input id="lot-id" type="number" min="1" step="1" value="1" required></label><button class="primary" type="submit">Ouvrir le lot <span>&rarr;</span></button></form><div id="lot-error" class="alert error" role="alert" hidden></div></div>
+          <div id="lot-result" hidden><div class="lot-summary"><article class="stat-card"><div class="stat-top">Lot / station</div><strong id="lot-heading">&mdash;</strong><small id="lot-sent">&mdash;</small></article><article class="stat-card"><div class="stat-top">Mesures valides</div><strong id="lot-valid-count">&mdash;</strong><small>Conserv&eacute;es dans les zones</small></article><article class="stat-card"><div class="stat-top">Mesures isol&eacute;es</div><strong id="lot-reject-count">&mdash;</strong><small>Conserv&eacute;es au centre</small></article></div>
+            <div class="lot-layout"><article class="detail-card"><div class="detail-card-title"><h3>Mesures du lot</h3><span>100 MAX. PAR LISTE</span></div><h4 class="subheading valid-heading">Valides <span id="lot-valid-shown"></span></h4><div class="table-wrap"><table><thead><tr><th>CAPTEUR</th><th>INSTANT</th><th>VALEURS</th></tr></thead><tbody id="lot-valid-rows"></tbody></table></div><p id="lot-valid-empty" class="empty" hidden>Aucune mesure valide.</p><h4 class="subheading reject-heading">Isol&eacute;es <span id="lot-reject-shown"></span></h4><div class="table-wrap"><table><thead><tr><th>CAPTEUR</th><th>INSTANT RE&Ccedil;U</th><th>MOTIF</th></tr></thead><tbody id="lot-reject-rows"></tbody></table></div><p id="lot-reject-empty" class="empty" hidden>Aucune mesure isol&eacute;e.</p></article><article class="detail-card code-card"><div class="detail-card-title"><h3>XML du lot d'origine</h3><span>LOT BRUT</span></div><pre id="lot-xml" class="code-block lot-xml"></pre></article></div>
+          </div>
+        </section>
+
+        <section id="view-routage" class="view" aria-labelledby="routage-title">
+          <div class="page-heading"><div><div class="eyebrow"><span></span> TRANSPARENCE DE LA DISTRIBUTION</div><h1 id="routage-title">Tester le routage</h1><p>Essayez une insertion de temp&eacute;rature depuis la vue du centre.</p></div></div>
+          <div class="demo-notice"><strong>Mode d&eacute;monstration &middot; transaction annul&eacute;e</strong><p>La mesure est ins&eacute;r&eacute;e temporairement, sa zone est v&eacute;rifi&eacute;e, puis la transaction est annul&eacute;e. Aucune mesure de test n'est conserv&eacute;e en cas de succ&egrave;s ; les s&eacute;quences peuvent avancer. Utilisez une base de test.</p></div>
+          <div class="tool-card"><div class="tool-heading"><h2>Mesure de temp&eacute;rature</h2><p>Pour tester un rejet, essayez un capteur inconnu, un mauvais type ou une valeur hors limites.</p></div><form id="route-form" class="form-row"><label>CAPTEUR <input id="route-sensor" list="sensor-options" value="BJ-01-T1" maxlength="15" required></label><label>INSTANT <input id="route-instant" type="datetime-local" value="2026-02-01T23:58" required></label><label>VALEUR (&deg;C) <input id="route-temperature" type="number" min="-1000" max="1000" step="0.01" value="20" required></label><button id="route-submit" class="primary" type="submit">Tester et annuler <span>&rarr;</span></button></form><div id="route-error" class="alert error" role="alert" hidden></div></div>
+          <article class="detail-card"><div class="detail-card-title"><h3>R&eacute;sultat du test</h3><span>APR&Egrave;S ANNULATION</span></div><div id="route-result" class="empty" aria-live="polite">Aucun test ex&eacute;cut&eacute;.</div></article>
+        </section>
+
+        <datalist id="sensor-options"></datalist>
         <section id="view-isolees" class="view" aria-labelledby="isolees-title">
           <div class="page-heading"><div><div class="eyebrow"><span></span> QUALIT&Eacute; DES DONN&Eacute;ES</div><h1 id="isolees-title">Mesures isol&eacute;es</h1><p>Mesures rejet&eacute;es &agrave; l'ingestion et conserv&eacute;es dans le centre.</p></div></div>
           <div id="isolees-error" class="alert error" role="alert" hidden></div>

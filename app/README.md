@@ -11,6 +11,23 @@ L’écran « Mesures isolées » présente les totaux par motif, un filtre, une
 paginée et le détail avec le XML d’origine. Ces informations sont lues dans
 `mesure_isolee` au centre, sans modification des données.
 
+Les parcours interactifs complémentaires :
+
+- **Mesures** : depuis une station, cliquez sur « Voir » à côté d'un capteur,
+  ou recherchez son code et sa période. Les valeurs affichent la zone réellement
+  interrogée et le lien vers leur lot lorsqu'il existe.
+- **Opérations objet** : la distance, la conversion et le dépassement de seuil
+  utilisent les fonctions SQL et les seuils du centre.
+- **Lots XML** : un identifiant affiche le XML brut et les mesures portant cet
+  identifiant de lot. Chaque liste montre au maximum 100 lignes ; les totaux
+  restent complets. Le lien `id_lot` des zones n'a pas de clé étrangère distante.
+- **Test de routage** : une insertion de température est réellement tentée via
+  le centre, sa présence dans chaque zone est vérifiée avant un `ROLLBACK`, puis
+  le résultat est affiché. La réponse de succès n'est envoyée qu'après l'annulation.
+  Aucune ligne de test n'est conservée en cas de succès ; les séquences peuvent
+  avancer même après annulation. Une panne distribuée ne garantit pas l'atomicité
+  parfaite : exécuter cette démonstration uniquement sur des bases de test.
+
 Les autres écrans permettent de générer et télécharger le bilan XML, puis de
 comparer trois plans : vue globale, accès FDW explicite à la zone 1 et plan local
 de la zone 1. La vue globale peut consulter **les deux zones**, même avec un
@@ -56,8 +73,8 @@ et `BIND_HOST` (127.0.0.1). Les données sont relues au démarrage et au clic su
 le bouton d'actualisation ; le bilan et les plans sont calculés à la demande.
 Les dates du bilan sont inclusives et la période maximale est de 367 jours inclus.
 
-Par défaut le serveur écoute uniquement sur la machine locale. Les dates sont
-validées côté serveur avant toute requête SQL, mais l'application ne possède ni
+Par défaut le serveur écoute uniquement sur la machine locale. Les entrées des requêtes sont
+validées côté serveur, mais l'application ne possède ni
 authentification ni chiffrement : **ne pas l'exposer sur Internet ou sur un
 réseau non fiable**. Ne pas utiliser les identifiants par défaut en production.
 
@@ -72,6 +89,7 @@ $env:CABDD_TEST_BASE_URL = 'http://127.0.0.1:8080'
 python -m unittest discover -s app/tests -v
 ```
 
-Les tests HTTP nécessitent les bases chargées ; ils n'écrivent pas dans la base.
+Les tests HTTP nécessitent les bases de test chargées. Le test de routage tente
+une insertion temporaire annulée et peut faire avancer les séquences.
 Les tests d'interface dans un navigateur et sur le poste de démonstration restent
 à effectuer après toute modification de configuration locale.
