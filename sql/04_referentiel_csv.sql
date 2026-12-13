@@ -55,6 +55,14 @@ INSERT INTO capteur_hydro (code_capteur, code_station, type_capteur,
                            date_mise_en_service, date_retrait, etat)
 SELECT code, station, 'hydro', mise_en_service, NULLIF(date_retrait, '')::date, etat
 FROM st_capteur WHERE type = 'hydro';
+INSERT INTO capteur_hydro (
+    code_capteur, code_station, type_capteur,
+    date_mise_en_service, date_retrait, etat
+)
+VALUES (
+    'SE-01-X9', 'SE-01', 'hydro',
+    DATE '2026-12-09', NULL, 'actif'
+);
 
 -- 2c. Seuils d'alerte
 INSERT INTO seuil_alerte (type_capteur, grandeur, borne, valeur, unite)
